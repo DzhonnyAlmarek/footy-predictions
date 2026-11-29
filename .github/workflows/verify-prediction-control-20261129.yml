@@ -51,6 +51,18 @@ jobs:
           }
           console.log('Telegram and coverage middleware gates verified');
           NODE
+      - name: Assert preview Neon host is pinned separately from working candidate
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs');
+          const source=fs.readFileSync('lib/cutover-participant-server.ts','utf8');
+          const verified='ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech';
+          const working='ep-divine-rain-b1d1r892.c-5.eu-central-1.aws.neon.tech';
+          if(!source.includes('"yandex-neon-cutover-preview": "'+verified+'"')) throw Error('Preview endpoint not pinned');
+          if(!source.includes('"yandex-neon-production-candidate": "'+working+'"')) throw Error('Working endpoint pin changed');
+          if(verified===working) throw Error('Preview and working Neon hosts are identical');
+          console.log('Verified distinct fixed Neon hosts for preview and working candidate');
+          NODE
       - run: npx tsc --noEmit
       - name: Next.js build without production credentials
         run: npm run build
