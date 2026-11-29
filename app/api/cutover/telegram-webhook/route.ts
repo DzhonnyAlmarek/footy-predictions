@@ -22,7 +22,20 @@ export async function POST(req: NextRequest) {
     const chat = message?.chat;
     // Private chat only: do not bind groups, channels, or forwarded messages.
     if (chat?.type !== "private" || !Number.isSafeInteger(chat.id) || typeof message?.text !== "string") return ok();
-    const match = new RegExp("^/start ([a-f0-9]{48})$").exec(message.text.trim());
+    const command = message.text.trim();
+    if (command === "/stop") {
+      const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
+      await sql`UPDATE cutover_auth.telegram_preferences SET enabled=false,updated_at=now()
+        WHERE chat_id=${chat.id}::bigint`;
+      const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
+      if (botToken) await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`,{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({chat_id:chat.id,text:"Напоминания Клуба им. А.Н. Мурашева отключены. Для повторного подключения открой кабинет участника."}),
+        signal:AbortSignal.timeout(7000)
+      }).catch(() => undefined);
+      return ok();
+    }
+    const match = new RegExp("^/start ([a-f0-9]{48})$").exec(command);
     if (!match) return ok();
     const hash = createHash("sha256").update(match[1]).digest("hex");
     const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
