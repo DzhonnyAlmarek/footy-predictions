@@ -1,0 +1,54 @@
+name: Check Yandex Telegram Lockbox metadata (read-only)
+on:
+  push:
+    branches: [feature/prediction-control-telegram-20261129]
+    paths:
+      - ".github/workflows/check-telegram-lockbox-readonly.yml"
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 8
+    env:
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      EXPECTED_SECRET_NAME: murashevclub-telegram
+    steps:
+      - name: Get existing GitHub OIDC identity without exposing it
+        id: oidc
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('token',token);
+      - name: Read Lockbox metadata only, never payload
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/y-iam.json /tmp/y-list.json' EXIT
+          code="$(curl -sS -o /tmp/y-iam.json -w '%{http_code}' --max-time 25 -X POST             'https://auth.yandex.cloud/oauth/token'             --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange'             --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token'             --data-urlencode "audience=${SERVICE_ACCOUNT_ID}"             --data-urlencode "subject_token=${GITHUB_OIDC_JWT}"             --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          if [[ "$code" != "200" ]]; then
+            echo "Read-only access NOT verified: OIDC exchange HTTP $code"
+            exit 1
+          fi
+          IAM_TOKEN="$(jq -er '.access_token' /tmp/y-iam.json)"
+          echo "::add-mask::$IAM_TOKEN"
+          code="$(curl -sS -o /tmp/y-list.json -w '%{http_code}' --max-time 25             -H "Authorization: Bearer $IAM_TOKEN"             "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets?folderId=${FOLDER_ID}&pageSize=100")"
+          if [[ "$code" != "200" ]]; then
+            echo "Lockbox metadata NOT accessible to the existing GitHub identity: HTTP $code"
+            exit 1
+          fi
+          if jq -e --arg name "$EXPECTED_SECRET_NAME" '[.secrets[]? | select(.name==$name)] | length == 1' /tmp/y-list.json >/dev/null; then
+            echo "Expected Telegram Lockbox secret found: metadata-only check successful"
+          else
+            echo "Expected Telegram Lockbox secret not uniquely found in pinned folder"
+            exit 1
+          fi
+          echo "No secret payload was read, and no cloud resources were changed."
