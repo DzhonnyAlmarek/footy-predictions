@@ -46,7 +46,7 @@ jobs:
           }
           const gate=source.slice(source.indexOf('const predictionControlRoutes ='),source.indexOf('// Opt-in, read-only cutover verification'));
           for(const requirement of ['ENABLE_CUTOVER_TELEGRAM','ENABLE_CUTOVER_PRODUCTION_CANDIDATE',
-            'yandex-neon-production-candidate']) {
+            'yandex-neon-production-candidate','yandex-neon-cutover-preview','ENABLE_CUTOVER_PREVIEW']) {
             if(!gate.includes(requirement)) throw Error('Route missing safety gate: '+requirement);
           }
           console.log('Telegram and coverage middleware gates verified');
