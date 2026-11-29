@@ -40,12 +40,13 @@ export async function POST(req: NextRequest) {
         AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=pref.user_id)
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
       ON CONFLICT(match_id,user_id,window_key) DO NOTHING`;
+    // Keep a single HTTP invocation below the 60s bound: at most 6 jobs * 7s Telegram timeout.
     // A worker acquires each message once (with a lease for crashed workers).
     const claimed = await sql`
       WITH candidates AS (
         SELECT o.id FROM cutover_auth.telegram_reminder_outbox o
         WHERE o.state='queued' OR (o.state='claimed' AND o.claimed_at<now()-interval '2 minutes')
-        ORDER BY o.created_at,o.id LIMIT 40
+        ORDER BY o.created_at,o.id LIMIT 6
         FOR UPDATE SKIP LOCKED
       )
       UPDATE cutover_auth.telegram_reminder_outbox o
