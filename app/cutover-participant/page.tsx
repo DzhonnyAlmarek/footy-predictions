@@ -479,6 +479,10 @@ export default function CutoverParticipantPage() {
       setDrafts(prev => { const next = { ...prev }; delete next[m.match_id]; return next; });
       setSavedMatchId(m.match_id);
       setPredictions(verified.predictions);
+      // The "My predictions" table derives from currentTable, not schedule;
+      // refresh it as well so a newly saved score never appears missing.
+      const currentTableResponse = await fetch("/api/cutover/current-table", { cache: "no-store" }).catch(() => null);
+      if (currentTableResponse?.ok) setCurrentTable(await currentTableResponse.json());
       setSchedule(prev => prev.map(p => String(p.match_id) === String(m.match_id)
         ? { ...p, home_pred: Number(draft.home), away_pred: Number(draft.away) } : p));
       const savedAt = receipt.saved_at
