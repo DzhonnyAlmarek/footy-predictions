@@ -57,3 +57,13 @@
 - Job was converted to explicitly approved `workflow_dispatch` with confirmation `PUBLISH-PREVIEW-ONLY`. Standard PR and branch CI no longer auto-publish images.
 - For investigation, inspect GitHub → Settings → Environments → `yandex-test` (deployment branches, required reviewers) and the run's failure summary; authorize the narrow feature branch if appropriate under existing security policy.
 - **No Yandex Serverless Container revision, webhook or cron was deployed or changed.** The active preview revision continues with its previously selected image.
+
+
+## Approved next phase: one isolated preview revision (29.11.2026)
+- User authorized test deployment with a request **not to repeat lengthy tests**.
+- Published and verified image: `registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98` from source `d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581`. Publication workflow run `46293174661` succeeded.
+- Dedicated manually dispatched workflow: `.github/workflows/deploy-isolated-telegram-preview-revision.yml` placed on `main` (discoverable) and `feature/prediction-control-telegram-20261129` (allowed `yandex-test` environment).
+- It deploys exclusively container `bba2vqkcdobbhll8ue29`, preserves prior active revision config, forces Telegram, prediction writes, admin writes, result writes OFF, and requires exact preview Lockbox bindings for auth DB and Neon host. Adds Telegram bot Lockbox binding only if missing. Does NOT configure webhook, cron, public domain, or production container.
+- The GitHub workflow file being created does **not** create any Yandex revision; actual deployment requires the user's manual `Run workflow` from the exact feature branch with confirmation `DEPLOY-ONLY-PREVIEW`.
+- On missing/mismatched bindings or advanced options, it must abort before calling `revisions:deploy`. On successful API request, it confirms the active revision and reports old revision for rollback. If the operation fails after submission, inspect the Yandex revision; do not infer rollback from workflow failure alone.
+- After deployment only two targeted checks: active revision image+Telegram flag and preview user login/session (if externally reachable to authorized tester); no automatic repeat of previous CI or synthetic SQL tests.
