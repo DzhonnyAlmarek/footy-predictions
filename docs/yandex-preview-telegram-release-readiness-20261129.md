@@ -41,3 +41,10 @@
 
 ## Защита от ложных выводов
 Проверка статического кода и локального Docker-контейнера не подтверждает доступ к Yandex Lockbox, актуальность реальной редакции, существование Registry image или работу Telegram API.
+
+
+## CI Docker preflight result — 29.11.2026
+- GitHub Actions run **46289106927** (commit `2d76d1718819599ff67599d969f0cd6da11252bd`) completed **success** in all jobs: `verify`, `sql-isolated`, `container-preview-smoke`.
+- Docker image built **locally on CI runner only**; not uploaded to Yandex Container Registry.
+- Container started with `DEPLOY_TARGET=yandex-neon-cutover-preview`, `ENABLE_CUTOVER_PREVIEW=true`, `ENABLE_CUTOVER_AUTH=false`, `ENABLE_CUTOVER_TELEGRAM=false`; HTTP test verified Telegram API and webhook both returned **503**. This verifies fail-closed routing, not integration with Neon, Telegram or Lockbox.
+- No new Yandex Cloud container revision was created.
