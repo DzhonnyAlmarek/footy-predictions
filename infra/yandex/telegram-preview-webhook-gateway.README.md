@@ -30,6 +30,14 @@ Official integration specification: https://yandex.cloud/ru/docs/api-gateway/con
 - Read-only inventory using an already configured human Yandex CLI account: `yc serverless api-gateway list --folder-id b1gtdrn5t149v0ckl6ql`. This does not deploy or edit a gateway. If denied, request only appropriate viewer permission.
 - The OpenAPI specification still contains a placeholder for a *new dedicated* gateway invoker and is intentionally not deployable as-is. No gateway creation was authorized by this status check.
 
+## Existing Production gateway: verified from Yandex CLI (29 Nov 2026)
+
+- Gateway `murashevclub-gateway` (`d5ds64tqghcl7102o435`) is **ACTIVE** and attached to `www.murashevclub.ru`.
+- Its OpenAPI catch-all route `/{proxy+}` with `x-yc-apigateway-any-method` forwards to **production** container `bbaquq5i6l35i5kbiufb`, using service account `ajefphrico3hogta85jt`.
+- **DO NOT MODIFY, REDEPLOY OR REUSE THIS PRODUCTION GATEWAY.** Its attached domain, routing and service account are strictly out of scope.
+- A separate isolated preview gateway is required, with exactly one POST webhook route to preview container `bba2vqkcdobbhl18ue29`. Use a new dedicated invoker service account with minimal container-scoped access. Requires explicit approval prior to creating any public endpoint or modifying IAM.
+- Source: `yc serverless api-gateway get` and `get-spec` outputs supplied by the site owner. The GitHub CI read-only identity's earlier gateway-list 403 was a permission boundary, not evidence of absent gateways.
+
 ## Pre-deployment checklist (read-only until authorized)
 
 - Confirm live preview container ID and revision, existing IAM permissions and gateway availability in folder `b1gtdrn5t149v0ckl6ql`.
