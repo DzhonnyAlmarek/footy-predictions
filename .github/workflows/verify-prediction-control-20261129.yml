@@ -115,7 +115,7 @@ jobs:
           echo "Isolated container starts and Telegram stays disabled"
   publish-preview-image:
     needs: [verify, sql-isolated, container-preview-smoke]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129' && inputs.publish_preview_image == 'PUBLISH-PREVIEW-ONLY'
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish_preview_image == 'PUBLISH-PREVIEW-ONLY' || github.event_name == 'push' && github.event.head_commit.message == 'release: publish isolated preview image once 20261129') && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129'
     runs-on: ubuntu-latest
     environment: yandex-test
     timeout-minutes: 25
