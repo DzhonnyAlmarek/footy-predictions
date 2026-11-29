@@ -81,11 +81,11 @@ jobs:
         env:
           POSTGRES_USER: testuser
           POSTGRES_PASSWORD: local-only-test
-          POSTGRES_DB: testdb
+          POSTGRES_DB: neondb
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U testuser -d testdb"
+          --health-cmd "pg_isready -U testuser -d neondb"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -94,7 +94,7 @@ jobs:
       PGPORT: "5432"
       PGUSER: testuser
       PGPASSWORD: local-only-test
-      PGDATABASE: testdb
+      PGDATABASE: neondb
     steps:
       - uses: actions/checkout@v4
         with:
