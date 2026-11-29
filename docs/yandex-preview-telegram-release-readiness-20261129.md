@@ -48,3 +48,12 @@
 - Docker image built **locally on CI runner only**; not uploaded to Yandex Container Registry.
 - Container started with `DEPLOY_TARGET=yandex-neon-cutover-preview`, `ENABLE_CUTOVER_PREVIEW=true`, `ENABLE_CUTOVER_AUTH=false`, `ENABLE_CUTOVER_TELEGRAM=false`; HTTP test verified Telegram API and webhook both returned **503**. This verifies fail-closed routing, not integration with Neon, Telegram or Lockbox.
 - No new Yandex Cloud container revision was created.
+
+
+## Registry publication attempt — 29.11.2026
+- Attempted CI run `46290281925`: `verify`, `sql-isolated`, and `container-preview-smoke` **success**.
+- `publish-preview-image` job `141432472412` **failure before any runner steps** (GitHub returns empty steps, log download 404). No evidence that OIDC exchange, Docker login, build or registry push ran. **Image NOT confirmed published**.
+- [Likely] `yandex-test` GitHub Environment restrictions prevented job start; the cause remains unverified without an environment configuration inspection. Do not remove environment protection or broaden federated identity to bypass it.
+- Job was converted to explicitly approved `workflow_dispatch` with confirmation `PUBLISH-PREVIEW-ONLY`. Standard PR and branch CI no longer auto-publish images.
+- For investigation, inspect GitHub → Settings → Environments → `yandex-test` (deployment branches, required reviewers) and the run's failure summary; authorize the narrow feature branch if appropriate under existing security policy.
+- **No Yandex Serverless Container revision, webhook or cron was deployed or changed.** The active preview revision continues with its previously selected image.
