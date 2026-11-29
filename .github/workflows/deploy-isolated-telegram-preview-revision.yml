@@ -78,10 +78,23 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f /tmp/preview-container.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json' EXIT
+          trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json' EXIT
           header="Authorization: Bearer $YC_IAM_TOKEN"
           code="$(curl -sS -o /tmp/preview-container.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/containers/$CONTAINER_ID")"
-          test "$code" = 200 || { echo "Preview container lookup failed: HTTP $code"; exit 1; }
+          if [[ "$code" != 200 ]]; then
+            echo "Preview container lookup failed: HTTP $code; performing read-only folder visibility diagnostic."
+            folder_code="$(curl -sS -o /tmp/preview-folder-containers.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/containers?folderId=b1gtdrn5t149v0ckl6ql&pageSize=100")"
+            if [[ "$folder_code" == 200 ]]; then
+              jq -r --arg id "$CONTAINER_ID" '
+                "Visible containers in target folder: " + ((.containers // []) | length | tostring),
+                "Exact preview container visible: " + (([.containers[]? | select(.id==$id and .name=="footy-cutover-preview")] | length==1) | tostring)
+              ' /tmp/preview-folder-containers.json
+            else
+              echo "Folder container listing also unavailable: HTTP $folder_code."
+            fi
+            echo "No revision deployment attempted. Check service account visibility and exact container ID."
+            exit 1
+          fi
           jq -e --arg id "$CONTAINER_ID" '.id==$id and .name=="footy-cutover-preview"' /tmp/preview-container.json >/dev/null || { echo "Wrong container; abort"; exit 1; }
           code="$(curl -sS -o /tmp/preview-revisions.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/revisions?containerId=$CONTAINER_ID&pageSize=100")"
           test "$code" = 200 || { echo "Preview revision listing failed: HTTP $code"; exit 1; }
@@ -205,6 +218,6 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f /tmp/y-iam.json /tmp/preview-container.json /tmp/preview-revisions.json \
+          rm -f /tmp/y-iam.json /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json \
             /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-operation.json \
             /tmp/preview-operation-status.json /tmp/preview-final-revisions.json /tmp/preview-final.json
