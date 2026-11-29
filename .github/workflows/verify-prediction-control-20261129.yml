@@ -109,7 +109,7 @@ jobs:
           echo "Isolated container starts and Telegram stays disabled"
   publish-preview-image:
     needs: [verify, sql-isolated, container-preview-smoke]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129'
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 65 && github.event.pull_request.head.repo.full_name == 'DzhonnyAlmarek/footy-predictions' && github.head_ref == 'feature/prediction-control-telegram-20261129'
     runs-on: ubuntu-latest
     environment: yandex-test
     timeout-minutes: 25
