@@ -107,6 +107,76 @@ jobs:
             exit 1
           fi
           echo "Isolated container starts and Telegram stays disabled"
+  publish-preview-image:
+    needs: [verify, sql-isolated, container-preview-smoke]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129'
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      PREVIEW_IMAGE: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate isolated registry target and commit tag
+        run: |
+          set -euo pipefail
+          test "$PREVIEW_IMAGE" = "registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "Publishing isolated preview image for commit $GITHUB_SHA only"
+      - name: Obtain existing GitHub OIDC identity
+        uses: actions/github-script@v7
+        id: oidc
+        with:
+          script: |
+            const token = await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('jwt', token);
+      - name: Exchange GitHub OIDC for short-lived Yandex IAM token
+        id: cloud
+        shell: bash
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.jwt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          code="$(curl -sS -o /tmp/yandex-preview-iam.json -w '%{http_code}' --max-time 30 \
+            -X POST 'https://auth.yandex.cloud/oauth/token' \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=${SERVICE_ACCOUNT_ID}" \
+            --data-urlencode "subject_token=${GITHUB_OIDC_JWT}" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          if [[ "$code" != "200" ]]; then
+            echo "Yandex OIDC exchange unavailable: HTTP $code (response hidden)"
+            rm -f /tmp/yandex-preview-iam.json
+            exit 1
+          fi
+          IAM_TOKEN="$(jq -er '.access_token' /tmp/yandex-preview-iam.json)"
+          echo "::add-mask::$IAM_TOKEN"
+          echo "$IAM_TOKEN" | docker login --username iam --password-stdin registry.yandexcloud.net
+          rm -f /tmp/yandex-preview-iam.json
+      - name: Build and push only immutable preview image tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$PREVIEW_IMAGE:$GITHUB_SHA"
+          docker build --tag "$image" .
+          docker push "$image"
+          digest="$(docker image inspect "$image" --format '{{index .RepoDigests 0}}' 2>/dev/null || true)"
+          echo "Published image tag: $image"
+          if [[ -n "$digest" ]]; then echo "Local image digest: $digest"; fi
+          echo "No revision deployed. No webhook or scheduler configured."
+      - name: Remove Docker credentials
+        if: always()
+        run: |
+          docker logout registry.yandexcloud.net || true
+          rm -f /tmp/yandex-preview-iam.json
   sql-isolated:
     runs-on: ubuntu-latest
     timeout-minutes: 10
