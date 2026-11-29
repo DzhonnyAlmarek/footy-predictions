@@ -1,4 +1,4 @@
-name: Verify prediction control (build only)
+name: Verify prediction control (build + isolated SQL)
 on:
   push:
     branches: [feature/prediction-control-telegram-20261129]
@@ -31,3 +31,37 @@ jobs:
           ENABLE_CUTOVER_TELEGRAM: "false"
           NEXT_PUBLIC_SUPABASE_URL: https://isolated.invalid
           NEXT_PUBLIC_SUPABASE_ANON_KEY: test-placeholder
+  sql-isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: local-only-test
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U testuser -d testdb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: testuser
+      PGPASSWORD: local-only-test
+      PGDATABASE: testdb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply synthetic fixtures and additive migration
+        run: |
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/test-prediction-control-fixtures.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/test-prediction-control-assertions.sql
+      - name: Confirm migration is repeatable
+        run: psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
