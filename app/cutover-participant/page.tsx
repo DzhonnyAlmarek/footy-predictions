@@ -6,6 +6,7 @@ import "./cutover.css";
 import PointsPopover from "@/app/_components/points-popover";
 import AnalyticsInsights from "./analytics-insights";
 import AdminTourControl from "./admin-tour-control";
+import PredictionControl from "./prediction-control";
 
 type Prediction = {
   match_id: string; kickoff_at: string | null; home_team: string | null; competition_label?: string | null;
@@ -839,6 +840,7 @@ export default function CutoverParticipantPage() {
             <span>{adminWritesEnabled ? "Изменения разрешены" : "Режим просмотра"}</span>
           </div> : null;
         })()}
+        <PredictionControl />
         <AdminTourControl
           currentStageId={adminData.stages.find(stage=>stage.is_current)?.id ?? ""}
           currentStageName={adminData.stages.find(stage=>stage.is_current)?.name ?? "Текущий этап"}
