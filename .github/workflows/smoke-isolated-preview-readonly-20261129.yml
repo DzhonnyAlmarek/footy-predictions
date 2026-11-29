@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f /tmp/y-iam-smoke.json /tmp/preview-smoke.html /tmp/preview-api.json' EXIT
+          trap 'rm -f /tmp/y-iam-smoke.json /tmp/preview-smoke.html /tmp/preview-api.json /tmp/preview-users.json /tmp/preview-session.json /tmp/preview-predictions.json /tmp/preview-login.json' EXIT
           code="$(curl -sS -o /tmp/y-iam-smoke.json -w '%{http_code}' --max-time 25 -X POST 'https://auth.yandex.cloud/oauth/token' \
             --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
             --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
@@ -58,4 +58,30 @@ jobs:
             echo "Unexpected unauthenticated API status, inspect before use (body hidden)"; exit 1
           fi
           echo "PASS: preview HTML responds; token-gated snapshot API returns expected 404 without secret header."
+
+          # App-side SELECT confirms runtime Neon connection; log count, not usernames.
+          userscode="$(curl -sS -o /tmp/preview-users.json -w '%{http_code}' --max-time 30 \
+            -H "Authorization: Bearer $token" -H 'Accept: application/json' \
+            "$url/api/cutover/participants")"
+          echo "Preview participant lookup HTTP: $userscode"
+          test "$userscode" = 200 || { echo "App-to-Neon read failed"; exit 1; }
+          count="$(jq -er '.participants | if type=="array" then length else empty end' /tmp/preview-users.json)"
+          echo "Enabled participant credential count: $count"
+          test "$count" = 6 || { echo "Unexpected participant count, check preview binding"; exit 1; }
+          sessioncode="$(curl -sS -o /tmp/preview-session.json -w '%{http_code}' --max-time 30 \
+            -H "Authorization: Bearer $token" "$url/api/cutover/session")"
+          echo "No-cookie session HTTP: $sessioncode"
+          test "$sessioncode" = 401 || { echo "Unexpected anonymous session result"; exit 1; }
+          predictioncode="$(curl -sS -o /tmp/preview-predictions.json -w '%{http_code}' --max-time 30 \
+            -H "Authorization: Bearer $token" "$url/api/cutover/my-predictions")"
+          echo "No-cookie predictions HTTP: $predictioncode"
+          test "$predictioncode" = 401 || { echo "Anonymous predictions access not denied"; exit 1; }
+          origincode="$(curl -sS -o /tmp/preview-login.json -w '%{http_code}' --max-time 30 \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            -X POST --data '{"username":"__invalid__","password":"__invalid__"}' \
+            "$url/api/cutover/login")"
+          echo "Login without Origin HTTP: $origincode"
+          test "$origincode" = 403 || { echo "Origin enforcement failed"; exit 1; }
+          echo "PASS: app reads six preview credentials via Neon, blocks anonymous session/predictions and origin-less login."
+
           echo "No credentials submitted. No database changes, cron, webhook or production actions."
