@@ -89,18 +89,19 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  // Explicitly gated Telegram and coverage API only. Each endpoint verifies
-  // its own bearer token, Telegram webhook secret, or participant/admin session.
-  // Never authorize these routes on the legacy site or isolated Neon test.
+  // Explicitly gated Telegram and coverage APIs. Every endpoint independently
+  // validates its session or secret; never expose these routes on legacy/test targets.
   const predictionControlRoutes = new Set([
     "/api/cutover/telegram",
     "/api/cutover/telegram-webhook",
     "/api/cutover/telegram-reminders",
     "/api/cutover/admin/prediction-control",
   ]);
+  const isCutoverCandidate = process.env.DEPLOY_TARGET === "yandex-neon-production-candidate" &&
+    process.env.ENABLE_CUTOVER_PRODUCTION_CANDIDATE === "true";
+  const isCutoverPreview = process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview";
   if (predictionControlRoutes.has(pathname) &&
-      process.env.DEPLOY_TARGET === "yandex-neon-production-candidate" &&
-      process.env.ENABLE_CUTOVER_PRODUCTION_CANDIDATE === "true" &&
+      (isCutoverCandidate || isCutoverPreview) &&
       process.env.ENABLE_CUTOVER_PREVIEW === "true" &&
       (pathname === "/api/cutover/admin/prediction-control" ||
         process.env.ENABLE_CUTOVER_TELEGRAM === "true")) {
