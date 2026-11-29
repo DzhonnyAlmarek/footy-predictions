@@ -77,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json' EXIT
+          trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json' EXIT
           header="Authorization: Bearer $YC_IAM_TOKEN"
           # Discover the preview container by exact folder and name, never by
           # a manually transcribed ID (1 and l are visually ambiguous).
@@ -120,6 +120,38 @@ jobs:
             and ((.asyncInvocationConfig // {})=={}) and ((.metadataOptions // {})=={})
             and ((.runtime // {})=={} or (.runtime.http // null)!=null)
           ' /tmp/preview-current.json >/dev/null || { echo "Nonstandard mounts/runtime/options: manual review required"; exit 1; }
+          # Verify the ACTUAL Lockbox secret behind all six active bindings
+          # via metadata GET. Do not fetch payload or accept a name inferred from UI.
+          actual_secret_id="$(jq -er '
+            [.secrets[]? | select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL")] |
+            if length==1 then .[0].id else empty end
+          ' /tmp/preview-current.json)"
+          jq -e --arg sid "$actual_secret_id" '
+            ["CUTOVER_AUTH_DATABASE_URL", "CUTOVER_PREVIEW_DATABASE_URL",
+             "CUTOVER_AUTH_ALLOWED_HOST", "CUTOVER_PREVIEW_ALLOWED_HOST",
+             "CUTOVER_RATE_PEPPER", "CUTOVER_PREVIEW_CHECK_TOKEN"] as $names |
+            ([.secrets[]? | select(.environmentVariable as $n | $names | index($n))] |
+              length == 6 and all(.[]; .id == $sid and .key == .environmentVariable))
+          ' /tmp/preview-current.json >/dev/null || {
+            echo "Six active DB/auth Lockbox references differ in secret ID or key; abort"; exit 1;
+          }
+          secret_code="$(curl -sS -o /tmp/preview-lockbox-metadata.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets/$actual_secret_id")"
+          if [[ "$secret_code" != 200 ]]; then
+            echo "Cannot independently verify Lockbox secret metadata: HTTP $secret_code; no deployment attempted."
+            echo "Only Lockbox metadata access is needed (not payload access)."
+            exit 1
+          fi
+          jq -e --arg sid "$actual_secret_id" --arg folder "$FOLDER_ID" \
+            --arg version "$PREVIEW_LOCKBOX_VERSION" '
+            .id==$sid and .folderId==$folder and .name=="footy-cutover-preview"
+            and (.currentVersion.id==$version or .currentVersion.versionId==$version)
+          ' /tmp/preview-lockbox-metadata.json >/dev/null || {
+            echo "Existing Lockbox ID does not resolve to the verified preview name/folder/version; abort"; exit 1;
+          }
+          PREVIEW_LOCKBOX_ID="$actual_secret_id"
+          echo "PREVIEW_LOCKBOX_ID=$PREVIEW_LOCKBOX_ID" >> "$GITHUB_ENV"
+          echo "Existing six binding IDs independently verified as the named preview secret (payload unread)."
           # Earlier UI screenshots showed test-only Lockbox bindings in the editor,
           # not necessarily in the active revision. Preserve old bindings; add
           # verified test bindings only if missing. A conflicting binding blocks deploy.
@@ -283,5 +315,5 @@ jobs:
         shell: bash
         run: |
           rm -f /tmp/y-iam.json /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json \
-            /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-operation.json \
+            /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json /tmp/preview-operation.json \
             /tmp/preview-operation-status.json /tmp/preview-final-revisions.json /tmp/preview-final.json
