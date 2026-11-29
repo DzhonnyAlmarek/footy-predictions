@@ -102,7 +102,12 @@ jobs:
       - name: Apply synthetic fixtures and additive migration
         run: |
           psql -v ON_ERROR_STOP=1 -f scripts/sql/test-prediction-control-fixtures.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-preview-auth-compat.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/test-cutover-preview-auth-compat.sql
           psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
           psql -v ON_ERROR_STOP=1 -f scripts/sql/test-prediction-control-assertions.sql
       - name: Confirm migration is repeatable
-        run: psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
+        run: |
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-preview-auth-compat.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/test-cutover-preview-auth-compat.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
