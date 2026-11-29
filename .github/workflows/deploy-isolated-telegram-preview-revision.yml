@@ -137,7 +137,7 @@ jobs:
                 ["CUTOVER_TELEGRAM_BOT_TOKEN",$tid,$tvid]] |
                all(.[]; . as $expected |
                  ([$secrets[] | select(.environmentVariable==$expected[0])] |
-                   length==0 or (length==1 and .[0].id==$expected[1] and .[0].versionId==$expected[2] and .[0].key==$expected[0]))))
+                   length==0 or (length==1 and .[0].id==$expected[1] and .[0].key==$expected[0]))))
             )
           ' /tmp/preview-current.json >/dev/null || {
             echo "Unsafe/conflicting secret or raw DB configuration; diagnostics (metadata only):"
@@ -165,12 +165,16 @@ jobs:
                    (if ($matches|length)==0 then "absent"
                     elif ($matches|length)>1 then "duplicate"
                     elif $matches[0].id==$want[1] and $matches[0].versionId==$want[2] and $matches[0].key==$want[0]
-                    then "expected" else "conflicting metadata (values hidden)" end)))
+                    then "expected" 
+                    elif $matches[0].id==$want[1] and $matches[0].key==$want[0]
+                    then "version differs (safe to pin verified version)"
+                    elif $matches[0].id!=$want[1] then "secret ID mismatch (blocked)"
+                    else "key mismatch (blocked)" end)))
             ' /tmp/preview-current.json
             echo "Deployment blocked before any Yandex revision mutation."
             exit 1;
           }
-          echo "Active revision Lockbox references verified or absent; missing test references will be added."
+          echo "Existing Lockbox secret IDs and keys verified; approved preview versions will be pinned."
           jq --arg image "$IMAGE_BY_DIGEST" --arg id "$CONTAINER_ID" \
              --arg origin "$ORIGIN" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" \
              --arg aid "$PREVIEW_LOCKBOX_ID" --arg avid "$PREVIEW_LOCKBOX_VERSION" '
@@ -209,7 +213,8 @@ jobs:
                     ["CUTOVER_PREVIEW_CHECK_TOKEN",$aid,$avid],
                     ["CUTOVER_TELEGRAM_BOT_TOKEN",$sid,$vid]] |
                    reduce .[] as $item ($existing;
-                     if any(.[]; .environmentVariable==$item[0]) then .
+                     if any(.[]; .environmentVariable==$item[0]) then
+                       map(if .environmentVariable==$item[0] then . + {versionId:$item[2]} else . end)
                      else . + [{id:$item[1],versionId:$item[2],key:$item[0],environmentVariable:$item[0]}] end
                    )
                 )
