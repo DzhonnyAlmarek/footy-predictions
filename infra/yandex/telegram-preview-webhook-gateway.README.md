@@ -38,6 +38,17 @@ Official integration specification: https://yandex.cloud/ru/docs/api-gateway/con
 - A separate isolated preview gateway is required, with exactly one POST webhook route to preview container `bba2vqkcdobbhl18ue29`. Use a new dedicated invoker service account with minimal container-scoped access. Requires explicit approval prior to creating any public endpoint or modifying IAM.
 - Source: `yc serverless api-gateway get` and `get-spec` outputs supplied by the site owner. The GitHub CI read-only identity's earlier gateway-list 403 was a permission boundary, not evidence of absent gateways.
 
+## Gateway created (owner-confirmed 29 Nov 2026)
+
+- Dedicated invoker service account: `footy-telegram-preview-invoker` (`ajejs8sojj8p0peh1r7c`).
+- Owner verified `serverless-containers.containerInvoker` binding on the **preview container only** (`bba2vqkcdobbhl18ue29`).
+- Separate API Gateway: `footy-telegram-preview-gateway` (`d5dms1vsf0fgn291t98q`).
+- Public URL: `https://d5dms1vsf0fgn291t98q.g4vq2kuy.apigw.yandexcloud.net/api/cutover/telegram-webhook`.
+- Owner's PowerShell provisioning script reported `SUCCESS` after reading back gateway configuration, with exact single POST route and preview container/service account; **live negative-path HTTP tests still pending**.
+- Existing production gateway `d5ds64tqghcl7102o435` and `www.murashevclub.ru` were not targeted.
+- Telegram is still disabled; webhook is **not** registered. The app currently lacks webhook and scheduler secret bindings in the active preview revision. **Do not call Telegram `setWebhook` yet.**
+- The checked-in YAML remains an example with placeholder; updating the existing provisioned gateway from it would be unsafe. Always verify current gateway spec before any subsequent update.
+
 ## Pre-deployment checklist (read-only until authorized)
 
 - Confirm live preview container ID and revision, existing IAM permissions and gateway availability in folder `b1gtdrn5t149v0ckl6ql`.
