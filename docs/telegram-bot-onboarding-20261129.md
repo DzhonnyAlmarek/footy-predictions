@@ -63,3 +63,14 @@
 - Код PR №65 уже поддерживает ограниченный доступ Telegram API в `yandex-neon-cutover-preview`, но рабочий образ контейнера может быть старее: **изменение в GitHub не означает развёртывания**.
 - Перед выпуском надо независимо подтвердить, что preview использует изолированную БД, а не рабочую ветку Neon. Если источник совпадает, **не выполнять миграцию и не включать Telegram**, иначе тестовые подключения будут записываться в рабочую БД.
 - Изоляция `footy-cutover-preview` от домена `www.murashevclub.ru` также требует подтверждения. Не создавать новую ревизию/триггеры без безопасного плана.
+
+
+## Read-only comparison: Neon preview versus working branch (29.11.2026)
+- `CUTOVER_PREVIEW_ALLOWED_HOST=ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech` verified by Neon endpoint search as **branch `br-late-grass-b14rxtc7`**, project `billowing-violet-17395870`. Working candidate branch: `br-solitary-unit-b17pkf8k`, hostname `ep-divine-rain-b1d1r892.c-5.eu-central-1.aws.neon.tech`.
+- Preview: **1524** predictions, **10** participant session records, current published stage **14** with 56 matches, 4 flagged test matches. Working: **1806** predictions, **210** session records, current published stage **15** with 56 matches, 0 flagged test matches. Counts are read-only snapshots, not a transfer plan.
+- Both branches have `cutover_auth.participant_credentials` and `participant_sessions`, but **neither** contains Telegram tables (`telegram_preferences`, `telegram_link_tokens`, `telegram_reminder_outbox`).
+- Preview `cutover_auth.participant_credentials` **does not have** column `must_change_password`. Working branch has `boolean NOT NULL DEFAULT false`. Current application checks this column in `authenticatedCutoverParticipant`: with old preview schema it can fail on participant authentication.
+- Code in feature branch now **pins** `DEPLOY_TARGET=yandex-neon-cutover-preview` to the verified preview hostname and fails closed on a different `CUTOVER_AUTH_ALLOWED_HOST`. This does not verify that `CUTOVER_AUTH_DATABASE_URL` actually uses that hostname until a deployed runtime is inspected.
+- **No DB changes made.** Do not run `cutover-telegram-reminders.sql` on working branch or preview until impact and rollback are approved. Do not copy passwords, sessions, predictions or points into this branch from working.
+- Before a preview deployment: verify the rendered `CUTOVER_AUTH_ALLOWED_HOST` Lockbox key matches the preview host; verify the image being deployed contains this feature branch; confirm the preview container is not serving the public club domain; decide how to add the missing `must_change_password` column to the preview with a protected snapshot and rollback plan.
+- After those prerequisites, test the additive Telegram schema migration, webhook and cron on preview only, with `ENABLE_CUTOVER_TELEGRAM=false` until the explicitly authorized live-send test.
