@@ -46,3 +46,17 @@
 - Перед миграцией preview read-only контрольные значения: `predictions=1524`, `points_ledger=1516`, `matches=465`, `profiles=7`, `credentials=6`, `sessions=10`, `test_matches=4`.
 - `pg_stat_activity` не показал иных активных сессий на момент проверки. **Это не доказывает отсутствия внешних пользователей ветки**: `footy-cutover-preview` уже настроен на этот endpoint, и другие спящие клиенты могут подключиться позже.
 - **Миграции не применены**: требуется отдельно подтвердить зависимости реальных тестовых сервисов и отсутствие несовместимой нагрузки. Не использовать backup-ветку для тестов/миграций.
+
+
+## Execution report — 29.11.2026
+**Applied only to preview branch** `br-late-grass-b14rxtc7`, project `billowing-violet-17395870`, database `neondb`. This was explicitly authorized by the owner after confirming dependencies and creating a ready backup branch.
+
+- Old archived `br-cold-mouse-b1hp2dew` was deleted with explicit owner assent, and only after confirming archived/non-default/no child branches.
+- Backup `br-small-math-b1ogz9in` (`backup-preview-before-telegram-20261129`) confirmed **ready**, parent `br-late-grass-b14rxtc7`, parent LSN `0/35272D0`, no compute. Preserve for rollback.
+- Catalog check before migration: absence of Telegram tables and of `must_change_password`, no custom auth triggers, no other connected sessions visible in `pg_stat_activity`; existing test preview container uses this endpoint. Additive SQL is backward compatible with existing columns/records.
+- Both migrations were applied **as one successful Neon SQL transaction**, with `lock_timeout=5s`, `statement_timeout=45s`, pre/post counts and existence guards. The transaction completed successfully.
+- Independent read-only post-check: `predictions=1524`, `points_ledger=1516`, `matches=465`, `profiles=7`, `credentials=6`, `sessions=10`, `test_matches=4` (all match baseline).
+- `must_change_password boolean NOT NULL DEFAULT false` exists; all 6 existing credential rows have `false`.
+- `telegram_preferences=0`, `telegram_link_tokens=0`, `telegram_reminder_outbox=0`; all 3 tables and expected indexes confirmed.
+- **No SQL on working** `br-solitary-unit-b17pkf8k` **or default production** `br-autumn-union-b1br9jf2`. No Yandex deployment or Telegram messages.
+- Next: verify current preview container runtime/image and secret bindings, prepare isolated candidate revision from PR #65, and only then opt-in test with bot and authorized test account. `ENABLE_CUTOVER_TELEGRAM` remains false.
