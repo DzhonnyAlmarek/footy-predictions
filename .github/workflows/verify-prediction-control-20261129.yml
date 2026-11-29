@@ -79,7 +79,7 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
 
   dependency-upgrade:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[upgrade-dependencies]')
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/prediction-control-telegram-20261129'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
