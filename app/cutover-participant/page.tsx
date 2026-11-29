@@ -47,6 +47,10 @@ export default function CutoverParticipantPage() {
   const [matchFilter, setMatchFilter] = useState<"upcoming" | "all">("upcoming");
   const [analyticsGraphMode, setAnalyticsGraphMode] = useState<"gap" | "points">("gap");
   const [savedMatchId, setSavedMatchId] = useState<string | null>(null);
+  const [telegramState,setTelegramState] = useState<{enabled:boolean;linked?:boolean;subscribed?:boolean}|null>(null);
+  const [telegramLink,setTelegramLink] = useState("");
+  const [telegramBusy,setTelegramBusy] = useState(false);
+
   const [username, setUsername] = useState("");
   const [participants, setParticipants] = useState<string[]>([]);
   const [password, setPassword] = useState("");
@@ -402,6 +406,38 @@ export default function CutoverParticipantPage() {
       setMessage("Пароль участника сброшен на стандартный. При следующем входе потребуется установить постоянный.");
     } catch { setResetCompletedFor(""); setMessage("Сброс пароля временно недоступен."); }
     finally { setBusy(false); }
+  }
+
+
+  useEffect(() => {
+    if (!authenticated || mustChangePassword || activeTab !== "mine") return;
+    let cancelled=false;
+    void fetch("/api/cutover/telegram",{cache:"no-store"})
+      .then(async response => response.ok ? response.json() : {enabled:false})
+      .then(status => { if (!cancelled) setTelegramState(status); })
+      .catch(() => { if (!cancelled) setTelegramState({enabled:false}); });
+    return () => { cancelled=true; };
+  },[authenticated,mustChangePassword,activeTab]);
+
+  async function telegramAction(action: "link" | "disable") {
+    setTelegramBusy(true);
+    try {
+      const response=await fetch("/api/cutover/telegram",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action})
+      });
+      if (!response.ok) throw new Error("telegram");
+      const data=await response.json();
+      if (action==="link") {
+        setTelegramLink(data.link || "");
+        setMessage("Ссылка действует 10 минут. Открой бота и нажми Start. Затем обнови страницу для проверки подключения.");
+      } else {
+        setTelegramLink("");
+        setTelegramState(prev=>prev?{...prev,subscribed:false}:prev);
+        setMessage("Telegram-напоминания отключены.");
+      }
+    } catch {setMessage("Не удалось изменить настройку Telegram. Попробуй позже.");}
+    finally {setTelegramBusy(false);}
   }
 
   async function savePrediction(m: Prediction) {
@@ -1364,6 +1400,16 @@ export default function CutoverParticipantPage() {
       </section>}
       {activeTab === "mine" && !isAdmin && <section className="cutover-content cutover-my-predictions">
         <div className="cutover-section-heading"><div><span>ТЕКУЩИЙ ЭТАП — {currentTable?.stage?.name ?? "Загрузка…"}</span><h2>Мои прогнозы</h2></div><p>Матчи и твои прогнозы по турам текущего этапа</p></div>
+        {telegramState?.enabled && <div style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
+          <strong>Telegram-напоминания</strong>
+          <p style={{margin:"6px 0"}}>{telegramState.subscribed ? "Подключены: уведомления за сутки, 3 часа и 30 минут до дедлайна." : "Не подключены. Уведомления отправляются только с твоего согласия."}</p>
+          {telegramState.subscribed
+            ? <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("disable")}>Отключить</button>
+            : <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Подключить Telegram</button>}
+          {telegramLink && <p><a href={telegramLink} target="_blank" rel="noopener noreferrer">Открыть Telegram-бота</a> (ссылка действует 10 минут)</p>}
+          <button type="button" disabled={telegramBusy} onClick={()=>void fetch("/api/cutover/telegram",{cache:"no-store"}).then(r=>r.json()).then(setTelegramState).catch(()=>setMessage("Не удалось проверить Telegram."))} style={{marginLeft:8}}>Проверить подключение</button>
+        </div>}
+
         <div role="status" aria-live="polite" style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
           <strong>Контроль прогнозов:</strong> сохранено {currentCoverage.length - missingCoverage.length} из {currentCoverage.length}.
           {missingCoverage.length > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Не заполнено: {missingCoverage.length}.</span>}
