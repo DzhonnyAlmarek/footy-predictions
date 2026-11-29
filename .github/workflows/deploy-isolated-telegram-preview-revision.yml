@@ -166,7 +166,24 @@ jobs:
                         "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN"]
                          - (.payloadEntryKeys // []))|length==0)] | length==1)
           ' /tmp/preview-lockbox-versions.json >/dev/null || {
-            echo "Expected ACTIVE Lockbox version with all six preview keys not confirmed; deployment blocked"; exit 1;
+            echo "Lockbox version verification failed; safe metadata breakdown:"
+            jq -r --arg sid "$actual_secret_id" --arg version "$PREVIEW_LOCKBOX_VERSION" '
+              [ .versions[]? | select(.id==$version) ] as $matches |
+              "Expected version found: " + (($matches|length==1)|tostring),
+              "Pagination complete: " + ((.nextPageToken // "" == "")|tostring),
+              ($matches[]? |
+                "Version belongs to actual preview secret: " + ((.secretId==$sid)|tostring),
+                "Version ACTIVE: " + ((.status=="ACTIVE")|tostring),
+                "Missing required keys: " + (
+                  ["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
+                   "CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST",
+                   "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN"]
+                  - (.payloadEntryKeys // []) | if length==0 then "none" else join(", ") end
+                )
+              )
+            ' /tmp/preview-lockbox-versions.json
+            echo "Deployment blocked; no Yandex revision mutation."
+            exit 1;
           }
           PREVIEW_LOCKBOX_ID="$actual_secret_id"
           echo "PREVIEW_LOCKBOX_ID=$PREVIEW_LOCKBOX_ID" >> "$GITHUB_ENV"
