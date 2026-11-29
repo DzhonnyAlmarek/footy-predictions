@@ -1,0 +1,61 @@
+name: Smoke isolated preview HTTP (read only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/feature/prediction-control-telegram-20261129' && github.repository == 'DzhonnyAlmarek/footy-predictions'
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 4
+    env:
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      PREVIEW_HOST: bba2vqkcdobbhl18ue29.containers.yandexcloud.net
+    steps:
+      - name: Get GitHub OIDC identity
+        uses: actions/github-script@v7
+        id: oidc
+        with:
+          script: |
+            const token=await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('jwt',token);
+      - name: Two read-only checks via private Yandex HTTPS endpoint
+        shell: bash
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.jwt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/y-iam-smoke.json /tmp/preview-smoke.html /tmp/preview-api.json' EXIT
+          code="$(curl -sS -o /tmp/y-iam-smoke.json -w '%{http_code}' --max-time 25 -X POST 'https://auth.yandex.cloud/oauth/token' \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=$SERVICE_ACCOUNT_ID" \
+            --data-urlencode "subject_token=$GITHUB_OIDC_JWT" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          test "$code" = 200 || { echo "IAM access HTTP $code"; exit 1; }
+          token="$(jq -er .access_token /tmp/y-iam-smoke.json)"
+          echo "::add-mask::$token"
+          test "$PREVIEW_HOST" = bba2vqkcdobbhl18ue29.containers.yandexcloud.net
+          url="https://$PREVIEW_HOST"
+          htmlcode="$(curl -sS -o /tmp/preview-smoke.html -w '%{http_code}' --max-time 30 --retry 1 \
+            -H "Authorization: Bearer $token" -H 'Accept: text/html' \
+            "$url/cutover-participant")"
+          echo "Preview participant page HTTP: $htmlcode"
+          test "$htmlcode" = 200 || { echo "Preview participant page unavailable (response hidden)"; exit 1; }
+          grep -q '<html' /tmp/preview-smoke.html || { echo "Preview did not return HTML"; exit 1; }
+          apicode="$(curl -sS -o /tmp/preview-api.json -w '%{http_code}' --max-time 30 --retry 1 \
+            -H "Authorization: Bearer $token" -H 'Accept: application/json' \
+            "$url/api/cutover/summary")"
+          echo "Unauthenticated preview summary HTTP: $apicode"
+          if [[ "$apicode" != 401 && "$apicode" != 403 ]]; then
+            echo "Unexpected unauthenticated API status, inspect before use (body hidden)"; exit 1
+          fi
+          echo "PASS: preview HTML responds, protected API denies unauthenticated user."
+          echo "No credentials submitted. No database changes, cron, webhook or production actions."
