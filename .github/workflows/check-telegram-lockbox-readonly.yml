@@ -16,6 +16,7 @@ jobs:
       FOLDER_ID: b1gtdrn5t149v0ckl6ql
       SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
       EXPECTED_SECRET_NAME: murashevclub-telegram
+      EXPECTED_SECRET_ID: e6qrkhditdi0hrhil6um
     steps:
       - name: Get existing GitHub OIDC identity without exposing it
         id: oidc
@@ -45,7 +46,7 @@ jobs:
             echo "Lockbox metadata NOT accessible to the existing GitHub identity: HTTP $code"
             exit 1
           fi
-          if jq -e --arg name "$EXPECTED_SECRET_NAME" '[.secrets[]? | select(.name==$name)] | length == 1' /tmp/y-list.json >/dev/null; then
+          if jq -e --arg name "$EXPECTED_SECRET_NAME" --arg id "$EXPECTED_SECRET_ID" '[.secrets[]? | select(.name==$name and .id==$id)] | length == 1' /tmp/y-list.json >/dev/null; then
             echo "Expected Telegram Lockbox secret found: metadata-only check successful"
           else
             echo "Expected Telegram Lockbox secret not uniquely found in pinned folder"
