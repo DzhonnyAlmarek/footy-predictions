@@ -23,7 +23,7 @@ jobs:
     environment: yandex-test
     timeout-minutes: 12
     env:
-      CONTAINER_ID: bba2vqkcdobbhll8ue29
+      CONTAINER_ID: bba2vqkcdobbh118ue29
       SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
       RUNTIME_SERVICE_ACCOUNT_ID: ajekinma5dcn8agcht7a
       PREVIEW_LOCKBOX_ID: e6q95mcqjekra01f6ojm
@@ -31,7 +31,7 @@ jobs:
       TELEGRAM_LOCKBOX_ID: e6qrkhditdi0hrhil6um
       TELEGRAM_LOCKBOX_VERSION: e6q0sn7lvit5offi0l1g
       API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
-      ORIGIN: https://bba2vqkcdobbhll8ue29.containers.yandexcloud.net
+      ORIGIN: https://bba2vqkcdobbh118ue29.containers.yandexcloud.net
       EXPECTED_NEON_HOST: ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
       EXPECTED_SOURCE_SHA: d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581
       IMAGE_BY_DIGEST: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98
@@ -40,8 +40,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$CONTAINER_ID" = bba2vqkcdobbhll8ue29
-          test "$ORIGIN" = https://bba2vqkcdobbhll8ue29.containers.yandexcloud.net
+          test "$CONTAINER_ID" = bba2vqkcdobbh118ue29
+          test "$ORIGIN" = https://bba2vqkcdobbh118ue29.containers.yandexcloud.net
           test "$EXPECTED_NEON_HOST" = ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
           test "$EXPECTED_SOURCE_SHA" = d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581
           test "$IMAGE_BY_DIGEST" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98'
