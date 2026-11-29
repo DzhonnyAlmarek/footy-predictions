@@ -30,6 +30,7 @@ jobs:
           const fs=require('fs');
           const data=JSON.parse(fs.readFileSync('/tmp/footy-audit.json','utf8'));
           console.log('Production dependency vulnerabilities:',JSON.stringify(data.metadata?.vulnerabilities||{}));
+          if((data.metadata?.vulnerabilities?.critical||0)>0) throw Error('Critical dependency advisories: block release');
           for(const [name,v] of Object.entries(data.vulnerabilities||{})) {
             console.log(name, 'severity='+v.severity,'direct='+!!v.isDirect,'fixAvailable='+JSON.stringify(v.fixAvailable),'via='+JSON.stringify(v.via.filter(x=>typeof x==='object').map(x=>({name:x.name,title:x.title,range:x.range}))));
           }
@@ -77,50 +78,3 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f scripts/sql/test-prediction-control-assertions.sql
       - name: Confirm migration is repeatable
         run: psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
-
-  dependency-upgrade:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/prediction-control-telegram-20261129'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: feature/prediction-control-telegram-20261129
-          persist-credentials: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-      - name: Update Next and lockfile, preserving semver major
-        run: |
-          npm install next@15.5.29 --save-exact --package-lock-only
-          # npm returns non-zero if unresolved advisories remain; audit below is the release gate.
-          npm audit fix --package-lock-only || true
-          npm ci
-          npm audit --omit=dev --json > /tmp/after-audit.json || true
-          node <<'NODE'
-          const fs=require('fs');
-          const a=JSON.parse(fs.readFileSync('/tmp/after-audit.json','utf8'));
-          console.log('Production audit after upgrade:',JSON.stringify(a.metadata?.vulnerabilities||{}));
-          if((a.metadata?.vulnerabilities?.critical||0)>0) throw Error('Critical advisories remain');
-          for(const [name,v] of Object.entries(a.vulnerabilities||{})) console.log(name,v.severity,JSON.stringify(v.fixAvailable));
-          NODE
-      - run: npx tsc --noEmit
-      - name: Build before committing changed dependency manifests
-        run: npm run build
-        env:
-          DEPLOY_TARGET: yandex-neon-production-candidate
-          ENABLE_CUTOVER_PRODUCTION_CANDIDATE: "false"
-          ENABLE_CUTOVER_TELEGRAM: "false"
-          NEXT_PUBLIC_SUPABASE_URL: https://isolated.invalid
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: test-placeholder
-      - name: Commit only package manifests to dev branch
-        run: |
-          git add package.json package-lock.json
-          if git diff --cached --quiet; then exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "fix(security): Next 15.5.29 and compatible transitive patches"
-          git push origin HEAD:feature/prediction-control-telegram-20261129
