@@ -94,3 +94,50 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f scripts/sql/test-prediction-control-assertions.sql
       - name: Confirm migration is repeatable
         run: psql -v ON_ERROR_STOP=1 -f scripts/sql/cutover-telegram-reminders.sql
+
+  lockbox-metadata:
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      EXPECTED_SECRET_ID: e6qrkhditdi0hrhil6um
+      EXPECTED_SECRET_NAME: murashevclub-telegram
+    steps:
+      - name: Read existing GitHub OIDC identity
+        id: oidc
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('token',token);
+      - name: Verify secret ID and name using metadata endpoint only
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/y-iam.json /tmp/y-list.json' EXIT
+          code="$(curl -sS -o /tmp/y-iam.json -w '%{http_code}' --max-time 25 -X POST             'https://auth.yandex.cloud/oauth/token'             --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange'             --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token'             --data-urlencode "audience=${SERVICE_ACCOUNT_ID}"             --data-urlencode "subject_token=${GITHUB_OIDC_JWT}"             --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          if [[ "$code" != 200 ]]; then
+            echo "OIDC exchange failed: HTTP $code (nothing changed)"
+            exit 1
+          fi
+          IAM_TOKEN="$(jq -er '.access_token' /tmp/y-iam.json)"
+          echo "::add-mask::$IAM_TOKEN"
+          code="$(curl -sS -o /tmp/y-list.json -w '%{http_code}' --max-time 25             -H "Authorization: Bearer $IAM_TOKEN"             "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets?folderId=${FOLDER_ID}&pageSize=100")"
+          if [[ "$code" != 200 ]]; then
+            echo "Lockbox metadata request: HTTP $code (nothing changed)"
+            exit 1
+          fi
+          jq -e --arg name "$EXPECTED_SECRET_NAME" --arg id "$EXPECTED_SECRET_ID"             '[.secrets[]? | select(.id==$id and .name==$name)] | length == 1'             /tmp/y-list.json >/dev/null || {
+              echo "Expected Telegram secret ID/name not found in pinned folder"
+              exit 1
+            }
+          echo "Telegram secret ID and name verified via metadata-only API; no payload access"
