@@ -77,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json' EXIT
+          trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json /tmp/preview-lockbox-versions.json' EXIT
           header="Authorization: Bearer $YC_IAM_TOKEN"
           # Discover the preview container by exact folder and name, never by
           # a manually transcribed ID (1 and l are visually ambiguous).
@@ -142,12 +142,31 @@ jobs:
             echo "Only Lockbox metadata access is needed (not payload access)."
             exit 1
           fi
-          jq -e --arg sid "$actual_secret_id" --arg folder "$FOLDER_ID" \
-            --arg version "$PREVIEW_LOCKBOX_VERSION" '
-            .id==$sid and .folderId==$folder and .name=="footy-cutover-preview"
-            and (.currentVersion.id==$version or .currentVersion.versionId==$version)
+          jq -e --arg sid "$actual_secret_id" --arg folder "$FOLDER_ID" '
+            .id==$sid and .folderId==$folder and .name=="footy-cutover-preview" and .status=="ACTIVE"
           ' /tmp/preview-lockbox-metadata.json >/dev/null || {
-            echo "Existing Lockbox ID does not resolve to the verified preview name/folder/version; abort"; exit 1;
+            jq -r --arg sid "$actual_secret_id" --arg folder "$FOLDER_ID" '
+              "Lockbox secret ID matches active binding: " + ((.id==$sid)|tostring),
+              "Lockbox secret name matches preview: " + ((.name=="footy-cutover-preview")|tostring),
+              "Lockbox folder matches verified test folder: " + ((.folderId==$folder)|tostring),
+              "Lockbox secret ACTIVE: " + ((.status=="ACTIVE")|tostring)
+            ' /tmp/preview-lockbox-metadata.json
+            echo "Lockbox secret identity mismatch; deployment blocked"; exit 1;
+          }
+          versions_code="$(curl -sS -o /tmp/preview-lockbox-versions.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets/$actual_secret_id/versions?pageSize=1000")"
+          test "$versions_code" = 200 || {
+            echo "Cannot verify Lockbox version metadata: HTTP $versions_code; deployment blocked"; exit 1;
+          }
+          jq -e --arg sid "$actual_secret_id" --arg version "$PREVIEW_LOCKBOX_VERSION" '
+            ((.nextPageToken // "")=="") and
+            ([.versions[]? | select(.id==$version and .secretId==$sid and .status=="ACTIVE")
+             | select((["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
+                        "CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST",
+                        "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN"]
+                         - (.payloadEntryKeys // []))|length==0)] | length==1)
+          ' /tmp/preview-lockbox-versions.json >/dev/null || {
+            echo "Expected ACTIVE Lockbox version with all six preview keys not confirmed; deployment blocked"; exit 1;
           }
           PREVIEW_LOCKBOX_ID="$actual_secret_id"
           echo "PREVIEW_LOCKBOX_ID=$PREVIEW_LOCKBOX_ID" >> "$GITHUB_ENV"
@@ -315,5 +334,5 @@ jobs:
         shell: bash
         run: |
           rm -f /tmp/y-iam.json /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json \
-            /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json /tmp/preview-operation.json \
+            /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json /tmp/preview-lockbox-versions.json /tmp/preview-operation.json \
             /tmp/preview-operation-status.json /tmp/preview-final-revisions.json /tmp/preview-final.json
