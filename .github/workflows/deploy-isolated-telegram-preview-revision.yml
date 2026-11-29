@@ -135,6 +135,22 @@ jobs:
           ' /tmp/preview-current.json >/dev/null || {
             echo "Six active DB/auth Lockbox references differ in secret ID or key; abort"; exit 1;
           }
+          # Reuse the version already bound to the ACTIVE preview revision.
+          # NEVER replace it with a different version inferred from an editor screenshot.
+          actual_version_id="$(jq -er '
+            [.secrets[]? |
+             select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL" or
+                    .environmentVariable=="CUTOVER_PREVIEW_DATABASE_URL" or
+                    .environmentVariable=="CUTOVER_AUTH_ALLOWED_HOST" or
+                    .environmentVariable=="CUTOVER_PREVIEW_ALLOWED_HOST" or
+                    .environmentVariable=="CUTOVER_RATE_PEPPER" or
+                    .environmentVariable=="CUTOVER_PREVIEW_CHECK_TOKEN") |
+             .versionId] | if length==6 and (unique|length)==1 then .[0] else empty end
+          ' /tmp/preview-current.json)" || {
+            echo "Six active DB/auth bindings do not share one pinned version; abort"; exit 1;
+          }
+          test -n "$actual_version_id"
+          echo "All six existing preview bindings use one consistent pinned version."
           secret_code="$(curl -sS -o /tmp/preview-lockbox-metadata.json -w '%{http_code}' --max-time 20 \
             -H "$header" "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets/$actual_secret_id")"
           if [[ "$secret_code" != 200 ]]; then
@@ -158,7 +174,7 @@ jobs:
           test "$versions_code" = 200 || {
             echo "Cannot verify Lockbox version metadata: HTTP $versions_code; deployment blocked"; exit 1;
           }
-          jq -e --arg sid "$actual_secret_id" --arg version "$PREVIEW_LOCKBOX_VERSION" '
+          jq -e --arg sid "$actual_secret_id" --arg version "$actual_version_id" '
             ((.nextPageToken // "")=="") and
             ([.versions[]? | select(.id==$version and .secretId==$sid and .status=="ACTIVE")
              | select((["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
@@ -167,7 +183,7 @@ jobs:
                          - (.payloadEntryKeys // []))|length==0)] | length==1)
           ' /tmp/preview-lockbox-versions.json >/dev/null || {
             echo "Lockbox version verification failed; safe metadata breakdown:"
-            jq -r --arg sid "$actual_secret_id" --arg version "$PREVIEW_LOCKBOX_VERSION" '
+            jq -r --arg sid "$actual_secret_id" --arg version "$actual_version_id" '
               [ .versions[]? | select(.id==$version) ] as $matches |
               "Expected version found: " + (($matches|length==1)|tostring),
               "Pagination complete: " + ((.nextPageToken // "" == "")|tostring),
@@ -185,6 +201,8 @@ jobs:
             echo "Deployment blocked; no Yandex revision mutation."
             exit 1;
           }
+          PREVIEW_LOCKBOX_VERSION="$actual_version_id"
+          echo "PREVIEW_LOCKBOX_VERSION=$PREVIEW_LOCKBOX_VERSION" >> "$GITHUB_ENV"
           PREVIEW_LOCKBOX_ID="$actual_secret_id"
           echo "PREVIEW_LOCKBOX_ID=$PREVIEW_LOCKBOX_ID" >> "$GITHUB_ENV"
           echo "Existing six binding IDs independently verified as the named preview secret (payload unread)."
