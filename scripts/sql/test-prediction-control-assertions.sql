@@ -97,3 +97,35 @@ BEGIN
    RAISE EXCEPTION 'Successfully used token can be replayed';
  END IF;
 END $$;
+
+
+-- Execute the actual reminder eligibility SELECT from the scheduler on synthetic data.
+-- Alice has saved a prediction; Bob has opted in but has no prediction.
+INSERT INTO cutover_auth.telegram_reminder_outbox(match_id,user_id,window_key)
+SELECT m.id,pref.user_id,reminder_window.window_key
+FROM footy_cutover.matches m
+JOIN footy_cutover.stages s ON s.id=m.stage_id AND s.is_current=true AND s.status='published'
+CROSS JOIN cutover_auth.telegram_preferences pref
+CROSS JOIN (VALUES ('24h'::text,interval '24 hours'),
+                   ('3h'::text,interval '3 hours'),
+                   ('30m'::text,interval '30 minutes')) AS reminder_window(window_key,before_deadline)
+WHERE m.status='scheduled'
+  AND pref.enabled=true AND pref.chat_id IS NOT NULL
+  AND COALESCE(m.deadline_at,m.kickoff_at)>now()
+  AND COALESCE(m.deadline_at,m.kickoff_at)-reminder_window.before_deadline
+      BETWEEN now()-interval '10 minutes' AND now()
+  AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p
+                  WHERE p.match_id=m.id AND p.user_id=pref.user_id)
+  AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
+ON CONFLICT(match_id,user_id,window_key) DO NOTHING;
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM cutover_auth.telegram_reminder_outbox
+     WHERE user_id='00000000-0000-4000-8000-000000000102' AND window_key='3h')<>1 THEN
+   RAISE EXCEPTION 'Missing forecast did not create an opt-in reminder';
+ END IF;
+ IF (SELECT count(*) FROM cutover_auth.telegram_reminder_outbox
+     WHERE user_id='00000000-0000-4000-8000-000000000102')<>1 THEN
+   RAISE EXCEPTION 'Scheduler generated reminder in an incorrect time window';
+ END IF;
+END $$;
