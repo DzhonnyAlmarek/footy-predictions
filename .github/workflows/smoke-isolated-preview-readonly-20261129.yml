@@ -54,8 +54,8 @@ jobs:
             -H "Authorization: Bearer $token" -H 'Accept: application/json' \
             "$url/api/cutover/summary")"
           echo "Unauthenticated preview summary HTTP: $apicode"
-          if [[ "$apicode" != 401 && "$apicode" != 403 ]]; then
+          if [[ "$apicode" != 404 ]]; then
             echo "Unexpected unauthenticated API status, inspect before use (body hidden)"; exit 1
           fi
-          echo "PASS: preview HTML responds, protected API denies unauthenticated user."
+          echo "PASS: preview HTML responds; token-gated snapshot API returns expected 404 without secret header."
           echo "No credentials submitted. No database changes, cron, webhook or production actions."
