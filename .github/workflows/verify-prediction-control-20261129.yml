@@ -72,6 +72,41 @@ jobs:
           ENABLE_CUTOVER_TELEGRAM: "false"
           NEXT_PUBLIC_SUPABASE_URL: https://isolated.invalid
           NEXT_PUBLIC_SUPABASE_ANON_KEY: test-placeholder
+  container-preview-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build isolated Docker image without cloud credentials or publishing
+        run: docker build --tag footy-preview-ci:${{ github.sha }} .
+      - name: Smoke-test preview image with Telegram disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(docker run --rm -d -p 127.0.0.1:18080:8080 \
+            -e DEPLOY_TARGET=yandex-neon-cutover-preview \
+            -e ENABLE_CUTOVER_PREVIEW=true \
+            -e ENABLE_CUTOVER_AUTH=false \
+            -e ENABLE_CUTOVER_TELEGRAM=false \
+            footy-preview-ci:${{ github.sha }})"
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS --max-time 2 http://127.0.0.1:18080/test-login >/dev/null; then break; fi
+            sleep 2
+          done
+          http="$(curl -sS -o /tmp/tg-preview.json -w '%{http_code}' --max-time 5 http://127.0.0.1:18080/api/cutover/telegram)"
+          if [[ "$http" != "503" ]]; then
+            echo "Telegram endpoint unexpectedly accessible: HTTP $http"
+            exit 1
+          fi
+          http="$(curl -sS -o /tmp/tg-preview-webhook.json -w '%{http_code}' --max-time 5 -X POST http://127.0.0.1:18080/api/cutover/telegram-webhook)"
+          if [[ "$http" != "503" ]]; then
+            echo "Webhook unexpectedly accessible: HTTP $http"
+            exit 1
+          fi
+          echo "Isolated container starts and Telegram stays disabled"
   sql-isolated:
     runs-on: ubuntu-latest
     timeout-minutes: 10
