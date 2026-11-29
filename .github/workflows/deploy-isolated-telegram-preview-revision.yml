@@ -23,7 +23,7 @@ jobs:
     environment: yandex-test
     timeout-minutes: 12
     env:
-      CONTAINER_ID: bba2vqkcdobbh118ue29
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
       SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
       RUNTIME_SERVICE_ACCOUNT_ID: ajekinma5dcn8agcht7a
       PREVIEW_LOCKBOX_ID: e6q95mcqjekra01f6ojm
@@ -31,7 +31,7 @@ jobs:
       TELEGRAM_LOCKBOX_ID: e6qrkhditdi0hrhil6um
       TELEGRAM_LOCKBOX_VERSION: e6q0sn7lvit5offi0l1g
       API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
-      ORIGIN: https://bba2vqkcdobbh118ue29.containers.yandexcloud.net
+
       EXPECTED_NEON_HOST: ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
       EXPECTED_SOURCE_SHA: d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581
       IMAGE_BY_DIGEST: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98
@@ -40,8 +40,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$CONTAINER_ID" = bba2vqkcdobbh118ue29
-          test "$ORIGIN" = https://bba2vqkcdobbh118ue29.containers.yandexcloud.net
+          test "$FOLDER_ID" = b1gtdrn5t149v0ckl6ql
           test "$EXPECTED_NEON_HOST" = ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
           test "$EXPECTED_SOURCE_SHA" = d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581
           test "$IMAGE_BY_DIGEST" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98'
@@ -80,22 +79,29 @@ jobs:
           umask 077
           trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json' EXIT
           header="Authorization: Bearer $YC_IAM_TOKEN"
-          code="$(curl -sS -o /tmp/preview-container.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/containers/$CONTAINER_ID")"
-          if [[ "$code" != 200 ]]; then
-            echo "Preview container lookup failed: HTTP $code; performing read-only folder visibility diagnostic."
-            folder_code="$(curl -sS -o /tmp/preview-folder-containers.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/containers?folderId=b1gtdrn5t149v0ckl6ql&pageSize=100")"
-            if [[ "$folder_code" == 200 ]]; then
-              jq -r --arg id "$CONTAINER_ID" '
-                "Visible containers in target folder: " + ((.containers // []) | length | tostring),
-                "Exact preview container visible: " + (([.containers[]? | select(.id==$id and .name=="footy-cutover-preview")] | length==1) | tostring)
-              ' /tmp/preview-folder-containers.json
-            else
-              echo "Folder container listing also unavailable: HTTP $folder_code."
-            fi
-            echo "No revision deployment attempted. Check service account visibility and exact container ID."
-            exit 1
-          fi
-          jq -e --arg id "$CONTAINER_ID" '.id==$id and .name=="footy-cutover-preview"' /tmp/preview-container.json >/dev/null || { echo "Wrong container; abort"; exit 1; }
+          # Discover the preview container by exact folder and name, never by
+          # a manually transcribed ID (1 and l are visually ambiguous).
+          folder_code="$(curl -sS -o /tmp/preview-folder-containers.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "$API_URL/containers?folderId=$FOLDER_ID&pageSize=100")"
+          test "$folder_code" = 200 || { echo "Target folder list failed: HTTP $folder_code"; exit 1; }
+          count="$(jq -er --arg folder "$FOLDER_ID" '
+            [.containers[]? | select(.name=="footy-cutover-preview" and .folderId==$folder)] | length
+          ' /tmp/preview-folder-containers.json)"
+          test "$count" = 1 || { echo "Expected exactly one footy-cutover-preview in target folder, found $count; abort"; exit 1; }
+          CONTAINER_ID="$(jq -er --arg folder "$FOLDER_ID" '
+            [.containers[]? | select(.name=="footy-cutover-preview" and .folderId==$folder)][0].id
+          ' /tmp/preview-folder-containers.json)"
+          [[ "$CONTAINER_ID" =~ ^bba[a-z0-9]+$ ]] || { echo "Unexpected container ID format"; exit 1; }
+          ORIGIN="https://$CONTAINER_ID.containers.yandexcloud.net"
+          echo "Verified preview container name and folder: ID $CONTAINER_ID"
+          echo "CONTAINER_ID=$CONTAINER_ID" >> "$GITHUB_ENV"
+          echo "ORIGIN=$ORIGIN" >> "$GITHUB_ENV"
+          code="$(curl -sS -o /tmp/preview-container.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "$API_URL/containers/$CONTAINER_ID")"
+          test "$code" = 200 || { echo "Verified preview ID not readable: HTTP $code"; exit 1; }
+          jq -e --arg id "$CONTAINER_ID" --arg folder "$FOLDER_ID" '
+            .id==$id and .name=="footy-cutover-preview" and .folderId==$folder
+          ' /tmp/preview-container.json >/dev/null || { echo "Container name/folder mismatch; abort"; exit 1; }
           code="$(curl -sS -o /tmp/preview-revisions.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/revisions?containerId=$CONTAINER_ID&pageSize=100")"
           test "$code" = 200 || { echo "Preview revision listing failed: HTTP $code"; exit 1; }
           active="$(jq -er --arg id "$CONTAINER_ID" '[.revisions[]? | select(.containerId==$id and .status=="ACTIVE")] | if length==1 then .[0].id else empty end' /tmp/preview-revisions.json)"
