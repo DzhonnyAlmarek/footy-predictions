@@ -22,6 +22,18 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
+      - name: Audit production dependencies (report only)
+        shell: bash
+        run: |
+          npm audit --omit=dev --json > /tmp/footy-audit.json || true
+          node <<'NODE'
+          const fs=require('fs');
+          const data=JSON.parse(fs.readFileSync('/tmp/footy-audit.json','utf8'));
+          console.log('Production dependency vulnerabilities:',JSON.stringify(data.metadata?.vulnerabilities||{}));
+          for(const [name,v] of Object.entries(data.vulnerabilities||{})) {
+            console.log(name, 'severity='+v.severity,'direct='+!!v.isDirect,'fixAvailable='+JSON.stringify(v.fixAvailable),'via='+JSON.stringify(v.via.filter(x=>typeof x==='object').map(x=>({name:x.name,title:x.title,range:x.range}))));
+          }
+          NODE
       - run: npx tsc --noEmit
       - name: Next.js build without production credentials
         run: npm run build
