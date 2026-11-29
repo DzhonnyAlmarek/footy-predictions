@@ -140,7 +140,35 @@ jobs:
                    length==0 or (length==1 and .[0].id==$expected[1] and .[0].versionId==$expected[2] and .[0].key==$expected[0]))))
             )
           ' /tmp/preview-current.json >/dev/null || {
-            echo "Unsafe/conflicting secret or raw DB configuration; abort before deployment"; exit 1;
+            echo "Unsafe/conflicting secret or raw DB configuration; diagnostics (metadata only):"
+            jq -r --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" \
+              --arg tid "$TELEGRAM_LOCKBOX_ID" --arg tvid "$TELEGRAM_LOCKBOX_VERSION" '
+              "Active Lockbox reference count: " + ((.secrets // [])|length|tostring),
+              "Active Lockbox metadata field names: " + ((.secrets[0] // {})|keys|join(",")),
+              ((.image.environment // {}) as $env |
+                ["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
+                 "CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST",
+                 "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN",
+                 "CUTOVER_TELEGRAM_BOT_TOKEN"][] as $name |
+                 "Plain ENV key " + $name + ": " +
+                 (if $env|has($name) then "present (value hidden)" else "absent" end)),
+              ((.secrets // []) as $bindings |
+                [["CUTOVER_AUTH_DATABASE_URL",$sid,$vid],
+                 ["CUTOVER_PREVIEW_DATABASE_URL",$sid,$vid],
+                 ["CUTOVER_AUTH_ALLOWED_HOST",$sid,$vid],
+                 ["CUTOVER_PREVIEW_ALLOWED_HOST",$sid,$vid],
+                 ["CUTOVER_RATE_PEPPER",$sid,$vid],
+                 ["CUTOVER_PREVIEW_CHECK_TOKEN",$sid,$vid],
+                 ["CUTOVER_TELEGRAM_BOT_TOKEN",$tid,$tvid]][] as $want |
+                 ([$bindings[] | select(.environmentVariable==$want[0])] as $matches |
+                 "Lockbox " + $want[0] + ": " +
+                   (if ($matches|length)==0 then "absent"
+                    elif ($matches|length)>1 then "duplicate"
+                    elif $matches[0].id==$want[1] and $matches[0].versionId==$want[2] and $matches[0].key==$want[0]
+                    then "expected" else "conflicting metadata (values hidden)" end)))
+            ' /tmp/preview-current.json
+            echo "Deployment blocked before any Yandex revision mutation."
+            exit 1;
           }
           echo "Active revision Lockbox references verified or absent; missing test references will be added."
           jq --arg image "$IMAGE_BY_DIGEST" --arg id "$CONTAINER_ID" \
