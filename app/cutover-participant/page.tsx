@@ -204,6 +204,19 @@ export default function CutoverParticipantPage() {
   const [rescheduleForm, setRescheduleForm] = useState({ match_id: "", kickoff_at: "" });
   const [teamsEditForm, setTeamsEditForm] = useState({ match_id: "", home_team_id: "", away_team_id: "" });
   const [drafts, setDrafts] = useState<Record<string, { home: string; away: string }>>({});
+  const currentCoverage = schedule.filter(m => currentTable?.rows.some(row => String(row.match_id) === String(m.match_id)));
+  const missingCoverage = currentCoverage.filter(m => m.home_pred == null || m.away_pred == null);
+  const unsavedDrafts = Object.entries(drafts).filter(([id, draft]) => {
+    const row = schedule.find(m => String(m.match_id) === id);
+    return row && (draft.home !== String(row.home_pred ?? "") || draft.away !== String(row.away_pred ?? ""));
+  }).length;
+  useEffect(() => {
+    if (!unsavedDrafts) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [unsavedDrafts]);
+
 
   async function load() {
     const session = await fetch("/api/cutover/session", { cache: "no-store" });
@@ -404,9 +417,37 @@ export default function CutoverParticipantPage() {
         body: JSON.stringify({ match_id: m.match_id, home_pred: Number(draft.home), away_pred: Number(draft.away) })
       });
       if (!response.ok) { setMessage("Прогноз не сохранён. Проверь дедлайн или попробуй позже."); return; }
-      await load();
+      const result = await response.json();
+      const receipt = result?.receipt;
+      if (!result?.saved || String(receipt?.match_id) !== String(m.match_id) ||
+          Number(receipt?.home_pred) !== Number(draft.home) ||
+          Number(receipt?.away_pred) !== Number(draft.away)) {
+        setMessage("Сервер не подтвердил запись прогноза. Проверь его в списке, прежде чем закрывать страницу.");
+        return;
+      }
+      // Independently read the saved prediction back; do not claim success based
+      // on HTTP 200 or locally edited inputs alone.
+      const verification = await fetch("/api/cutover/my-predictions", { cache: "no-store" });
+      if (!verification.ok) throw new Error("readback_unavailable");
+      const verified = await verification.json();
+      const confirmed = Array.isArray(verified.predictions) && verified.predictions.some(
+        (p: Prediction) => String(p.match_id) === String(m.match_id) &&
+          Number(p.home_pred) === Number(draft.home) &&
+          Number(p.away_pred) === Number(draft.away)
+      );
+      if (!confirmed) {
+        setMessage("Не удалось подтвердить прогноз повторным чтением из базы. Проверь запись перед выходом.");
+        return;
+      }
+      setDrafts(prev => { const next = { ...prev }; delete next[m.match_id]; return next; });
       setSavedMatchId(m.match_id);
-      setMessage(`Прогноз на матч ${m.home_team || "?"} — ${m.away_team || "?"} сохранён.`);
+      setPredictions(verified.predictions);
+      setSchedule(prev => prev.map(p => String(p.match_id) === String(m.match_id)
+        ? { ...p, home_pred: Number(draft.home), away_pred: Number(draft.away) } : p));
+      const savedAt = receipt.saved_at
+        ? new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(receipt.saved_at)) + " МСК"
+        : "время не определено";
+      setMessage(`Прогноз ${draft.home}:${draft.away} на матч ${m.home_team || "?"} — ${m.away_team || "?"} подтверждён сервером (${savedAt}).`);
     } catch { setMessage("Ошибка соединения при сохранении."); }
     finally { setBusy(false); }
   }
@@ -1323,6 +1364,12 @@ export default function CutoverParticipantPage() {
       </section>}
       {activeTab === "mine" && !isAdmin && <section className="cutover-content cutover-my-predictions">
         <div className="cutover-section-heading"><div><span>ТЕКУЩИЙ ЭТАП — {currentTable?.stage?.name ?? "Загрузка…"}</span><h2>Мои прогнозы</h2></div><p>Матчи и твои прогнозы по турам текущего этапа</p></div>
+        <div role="status" aria-live="polite" style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
+          <strong>Контроль прогнозов:</strong> сохранено {currentCoverage.length - missingCoverage.length} из {currentCoverage.length}.
+          {missingCoverage.length > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Не заполнено: {missingCoverage.length}.</span>}
+          {unsavedDrafts > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Изменено, но не сохранено: {unsavedDrafts}.</span>}
+          <div style={{fontSize:12,marginTop:4}}>Считаются только подтверждённые записи сервера. Не заполненные матчи после дедлайна также учитываются.</div>
+        </div>
         {!currentTable?.stage ? <p>Загружаем матчи текущего этапа…</p> :
           [...currentTable.tours].sort((a,b)=>Number(a.tour_no)-Number(b.tour_no)).map(t=>{
             const unique=new Map<string,(typeof currentTable.rows)[number]>();
