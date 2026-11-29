@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
     const chat = message?.chat;
     // Private chat only: do not bind groups, channels, or forwarded messages.
     if (chat?.type !== "private" || !Number.isSafeInteger(chat.id) || typeof message?.text !== "string") return ok();
-    const match = /^\\/start ([a-f0-9]{48})$/.exec(message.text.trim());
+    const match = new RegExp("^/start ([a-f0-9]{48})$").exec(message.text.trim());
     if (!match) return ok();
     const hash = createHash("sha256").update(match[1]).digest("hex");
     const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
