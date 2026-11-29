@@ -66,3 +66,34 @@ BEGIN
    RAISE EXCEPTION 'Opt-out ignored';
  END IF;
 END $$;
+
+
+-- A valid /start in a new private chat links exactly once.
+WITH candidate AS (
+  SELECT token_hash,user_id FROM cutover_auth.telegram_link_tokens
+  WHERE token_hash=decode(repeat('ab',32),'hex') AND used_at IS NULL AND expires_at>now() FOR UPDATE
+), preference AS (
+  INSERT INTO cutover_auth.telegram_preferences(user_id,chat_id,enabled,linked_at,updated_at)
+  SELECT c.user_id,987654321,true,now(),now() FROM candidate c
+  WHERE NOT EXISTS (SELECT 1 FROM cutover_auth.telegram_preferences existing
+    WHERE existing.chat_id=987654321 AND existing.user_id<>c.user_id)
+  ON CONFLICT(user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,enabled=true,linked_at=now(),updated_at=now()
+  WHERE NOT EXISTS (SELECT 1 FROM cutover_auth.telegram_preferences existing
+    WHERE existing.chat_id=EXCLUDED.chat_id AND existing.user_id<>EXCLUDED.user_id)
+  RETURNING user_id
+)
+UPDATE cutover_auth.telegram_link_tokens link SET used_at=now() FROM preference pref
+WHERE link.token_hash=decode(repeat('ab',32),'hex') AND link.user_id=pref.user_id;
+
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM cutover_auth.telegram_preferences
+                WHERE user_id='00000000-0000-4000-8000-000000000102'
+                AND chat_id=987654321 AND enabled=true) THEN
+   RAISE EXCEPTION 'Valid Telegram link was not attached';
+ END IF;
+ IF NOT EXISTS (SELECT 1 FROM cutover_auth.telegram_link_tokens
+                WHERE token_hash=decode(repeat('ab',32),'hex') AND used_at IS NOT NULL) THEN
+   RAISE EXCEPTION 'Successfully used token can be replayed';
+ END IF;
+END $$;
