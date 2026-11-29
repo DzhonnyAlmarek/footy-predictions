@@ -35,6 +35,22 @@ jobs:
             console.log(name, 'severity='+v.severity,'direct='+!!v.isDirect,'fixAvailable='+JSON.stringify(v.fixAvailable),'via='+JSON.stringify(v.via.filter(x=>typeof x==='object').map(x=>({name:x.name,title:x.title,range:x.range}))));
           }
           NODE
+      - name: Confirm middleware exposes only gated routes
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs');
+          const source=fs.readFileSync('middleware.ts','utf8');
+          for(const path of ['/api/cutover/telegram','/api/cutover/telegram-webhook',
+            '/api/cutover/telegram-reminders','/api/cutover/admin/prediction-control']) {
+            if(!source.includes('"' + path + '"')) throw Error('Route missing from middleware: '+path);
+          }
+          const gate=source.slice(source.indexOf('const predictionControlRoutes ='),source.indexOf('// Opt-in, read-only cutover verification'));
+          for(const requirement of ['ENABLE_CUTOVER_TELEGRAM','ENABLE_CUTOVER_PRODUCTION_CANDIDATE',
+            'yandex-neon-production-candidate']) {
+            if(!gate.includes(requirement)) throw Error('Route missing safety gate: '+requirement);
+          }
+          console.log('Telegram and coverage middleware gates verified');
+          NODE
       - run: npx tsc --noEmit
       - name: Next.js build without production credentials
         run: npm run build
