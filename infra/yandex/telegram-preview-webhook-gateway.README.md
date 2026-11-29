@@ -1,0 +1,42 @@
+# Telegram preview: narrow webhook gateway (draft, NOT deployed)
+
+**Status:** configuration prepared, not deployed. No webhook registered; Telegram remains off. No database or production changes.
+
+## Architecture
+
+Telegram HTTPS POST → public Yandex API Gateway (one path only) → IAM-authorized invocation of private `footy-cutover-preview` → `POST /api/cutover/telegram-webhook` in the existing application.
+
+Official integration specification: https://yandex.cloud/ru/docs/api-gateway/concepts/extensions/containers
+
+## Security boundaries
+
+1. Gateway publishes exactly **POST /api/cutover/telegram-webhook**. Never add catch-all `/{proxy+}` or GET to this gateway; no login, predictions, admin or read-only diagnostics can be routed through it.
+2. Use a *dedicated* invoker service account with `serverless-containers.containerInvoker` permission restricted to container `bba2vqkcdobbhl18ue29`. Do **not** reuse deployer, production runtime or broad folder admin credentials.
+3. Application validates the `X-Telegram-Bot-Api-Secret-Token` header using constant-time equality before processing updates, and requires `ENABLE_CUTOVER_TELEGRAM=true`. These checks already exist in the source.
+4. **BLOCKER:** current preview revision is not confirmed to have a securely stored `CUTOVER_TELEGRAM_WEBHOOK_SECRET` (>=32 chars). The existing Telegram Lockbox binding for `CUTOVER_TELEGRAM_BOT_TOKEN` is *not* this webhook secret. Additionally, `CUTOVER_REMINDER_CRON_SECRET` (>=32 chars) is separate and needed later for scheduling. Never print, hardcode or commit either secret.
+5. The gateway may forward arbitrary public requests to this route; app secret check is mandatory. Gateway does **not** prove that an incoming request originated at Telegram. Deny missing/incorrect secret; avoid logging bodies and sensitive headers.
+6. Telegram webhooks require a public HTTPS URL and `setWebhook` with exactly the same secret token. Do **not** call `setWebhook` or switch on Telegram for this draft. Ensure test bot is separate from any existing production bot: a Telegram bot can have only one configured webhook.
+7. App's existing handler sends outbound welcome/stop confirmation messages and writes linking/subscription records when enabled; therefore public exposure + enablement is a *separate change requiring explicit approval*.
+8. Do not copy real users' Telegram IDs into test, do not insert synthetic matches or alter stage/calendar/points just to trigger reminders.
+9. Keep `ENABLE_CUTOVER_PREDICTION_WRITES=false`, `ENABLE_CUTOVER_ADMIN_WRITES=false`, `ENABLE_CUTOVER_RESULT_WRITES=false`. Changes to these gates are out of scope.
+10. Gateway integration assumes request path and `X-Telegram-Bot-Api-Secret-Token` are forwarded unchanged; verify this with a negative-path HTTP test before registering Telegram webhook.
+
+## Pre-deployment checklist (read-only until authorized)
+
+- Confirm live preview container ID and revision, existing IAM permissions and gateway availability in folder `b1gtdrn5t149v0ckl6ql`.
+- Verify webhook secret reference and metadata in a test-only Lockbox, without reading or printing the secret values.
+- Prepare dedicated gateway service account with container-scoped invoker role; this changes IAM and requires explicit approval.
+- Replace `REPLACE_WITH_DEDICATED_PREVIEW_GATEWAY_INVOKER_ID` in a reviewed copy, not in this template.
+- Obtain explicit approval **before** creating any public API Gateway, changing a container revision, registering a bot webhook, turning on Telegram, or sending a real message.
+- After approval, first exercise invalid/missing secret (403), wrong method/unlisted paths (404/405) and closed-container status; then coordinate a controlled linking test.
+- For rollback, deregister test webhook, disable Telegram flag and remove gateway/invoker after verifying no other dependent resources.
+
+## Current independent functional constraints
+
+- Test branch's current published stage has no future scheduled matches (as checked 29 Nov 2026).
+- No Telegram subscriptions or queued reminders exist yet.
+- Webhook receiving and the periodic reminder scheduler are *separate* operations. A webhook gateway alone does not schedule reminders or prove outbound delivery.
+
+## Scope of this change
+
+GitHub files only; **no cloud deploy**, no DNS, no secrets, no webhook, no cron, no SQL writes, no Production change.
