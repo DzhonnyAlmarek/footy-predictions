@@ -21,6 +21,15 @@ Official integration specification: https://yandex.cloud/ru/docs/api-gateway/con
 9. Keep `ENABLE_CUTOVER_PREDICTION_WRITES=false`, `ENABLE_CUTOVER_ADMIN_WRITES=false`, `ENABLE_CUTOVER_RESULT_WRITES=false`. Changes to these gates are out of scope.
 10. Gateway integration assumes request path and `X-Telegram-Bot-Api-Secret-Token` are forwarded unchanged; verify this with a negative-path HTTP test before registering Telegram webhook.
 
+## Verified prerequisites and permissions (29 November 2026)
+
+- Read-only GitHub Actions inventory run `46304341159` succeeded overall, but the GitHub OIDC service account received **HTTP 403** listing API Gateways. Therefore gateway existence is **unknown**; do not treat it as empty.
+- The same workflow saw exactly one service account in the test folder (`footy-runtime-test`), and the active preview revision has a Telegram **bot token** binding but lacks distinct **webhook secret** and **scheduler secret** bindings. Telegram flag remains false.
+- Official Yandex API Gateway integration: `x-yc-apigateway-integration` with `type: serverless_containers`, exact `container_id`, and dedicated `service_account_id`. The latter needs `serverless-containers.containerInvoker` on the isolated container. Avoid assigning folder-wide roles when resource scope is supported.
+- To **list gateways only**, `api-gateway.viewer` suffices. Do not assign `api-gateway.editor` to the GitHub deployer merely to inspect the inventory.
+- Read-only inventory using an already configured human Yandex CLI account: `yc serverless api-gateway list --folder-id b1gtdrn5t149v0ckl6ql`. This does not deploy or edit a gateway. If denied, request only appropriate viewer permission.
+- The OpenAPI specification still contains a placeholder for a *new dedicated* gateway invoker and is intentionally not deployable as-is. No gateway creation was authorized by this status check.
+
 ## Pre-deployment checklist (read-only until authorized)
 
 - Confirm live preview container ID and revision, existing IAM permissions and gateway availability in folder `b1gtdrn5t149v0ckl6ql`.
