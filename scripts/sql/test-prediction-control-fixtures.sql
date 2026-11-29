@@ -8,6 +8,21 @@ CREATE TABLE footy_cutover.stages(id bigint PRIMARY KEY,status text,is_current b
 CREATE TABLE footy_cutover.teams(id bigint PRIMARY KEY,name text);
 CREATE TABLE footy_cutover.tours(id bigint PRIMARY KEY,name text,tour_no integer);
 CREATE TABLE cutover_auth.test_matches(match_id bigint PRIMARY KEY);
+CREATE TABLE cutover_auth.participant_credentials (
+  user_id uuid PRIMARY KEY REFERENCES footy_cutover.profiles(id),
+  password_salt bytea NOT NULL,
+  password_hash bytea NOT NULL,
+  enabled boolean NOT NULL DEFAULT false,
+  password_changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE cutover_auth.participant_sessions (
+  session_hash bytea PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES footy_cutover.profiles(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz
+);
+
 
 INSERT INTO footy_cutover.profiles(id,username,role) VALUES
  ('00000000-0000-4000-8000-000000000101','TEST Alice','user'),
@@ -17,3 +32,9 @@ INSERT INTO footy_cutover.teams VALUES(1,'Team A'),(2,'Team B');
 INSERT INTO footy_cutover.matches VALUES(445,15,'scheduled',now()+interval '3 hours',now()+interval '3 hours',1,2);
 INSERT INTO footy_cutover.predictions(match_id,user_id,home_pred,away_pred) VALUES
  (445,'00000000-0000-4000-8000-000000000101',1,0);
+
+-- Existing authorization rows must survive additive preview compatibility migration.
+INSERT INTO cutover_auth.participant_credentials(user_id,password_salt,password_hash,enabled)
+VALUES ('00000000-0000-4000-8000-000000000101',decode('1234','hex'),decode('abcd','hex'),true);
+INSERT INTO cutover_auth.participant_sessions(session_hash,user_id,expires_at)
+VALUES (decode(repeat('aa',32),'hex'),'00000000-0000-4000-8000-000000000101',now()+interval '1 day');
