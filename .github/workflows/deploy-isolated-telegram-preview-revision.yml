@@ -120,18 +120,32 @@ jobs:
             and ((.asyncInvocationConfig // {})=={}) and ((.metadataOptions // {})=={})
             and ((.runtime // {})=={} or (.runtime.http // null)!=null)
           ' /tmp/preview-current.json >/dev/null || { echo "Nonstandard mounts/runtime/options: manual review required"; exit 1; }
-          # Require legacy database bindings to be present in ACTIVE revision. Never
-          # trust an unsaved console editor or print the connection string.
-          jq -e --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" '
-            [.secrets[]? | select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL" and .id==$sid and .versionId==$vid and .key=="CUTOVER_AUTH_DATABASE_URL")] | length==1
-          ' /tmp/preview-current.json >/dev/null || { echo "Active revision lacks verified preview database Lockbox binding; abort"; exit 1; }
-          jq -e --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" '
-            [.secrets[]? | select(.environmentVariable=="CUTOVER_AUTH_ALLOWED_HOST" and .id==$sid and .versionId==$vid and .key=="CUTOVER_AUTH_ALLOWED_HOST")] | length==1
-          ' /tmp/preview-current.json >/dev/null || { echo "Active revision lacks preview allowed-host binding; abort"; exit 1; }
-          # Preserve active secrets without reading their payload; add the already
-          # approved Telegram token binding if it was only configured in the editor.
+          # Earlier UI screenshots showed test-only Lockbox bindings in the editor,
+          # not necessarily in the active revision. Preserve old bindings; add
+          # verified test bindings only if missing. A conflicting binding blocks deploy.
+          jq -e --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" \
+            --arg tid "$TELEGRAM_LOCKBOX_ID" --arg tvid "$TELEGRAM_LOCKBOX_VERSION" '
+            ((.image.environment // {}) as $env |
+              ([$env | keys[] | select(test("DATABASE_URL$|ALLOWED_HOST$|_TOKEN$"))] | length)==0)
+            and ((.secrets // []) as $secrets |
+              ([["CUTOVER_AUTH_DATABASE_URL",$sid,$vid],
+                ["CUTOVER_PREVIEW_DATABASE_URL",$sid,$vid],
+                ["CUTOVER_AUTH_ALLOWED_HOST",$sid,$vid],
+                ["CUTOVER_PREVIEW_ALLOWED_HOST",$sid,$vid],
+                ["CUTOVER_RATE_PEPPER",$sid,$vid],
+                ["CUTOVER_PREVIEW_CHECK_TOKEN",$sid,$vid],
+                ["CUTOVER_TELEGRAM_BOT_TOKEN",$tid,$tvid]] |
+               all(.[]; . as $expected |
+                 ([$secrets[] | select(.environmentVariable==$expected[0])] |
+                   length==0 or (length==1 and .[0].id==$expected[1] and .[0].versionId==$expected[2] and .[0].key==$expected[0]))))
+            )
+          ' /tmp/preview-current.json >/dev/null || {
+            echo "Unsafe/conflicting secret or raw DB configuration; abort before deployment"; exit 1;
+          }
+          echo "Active revision Lockbox references verified or absent; missing test references will be added."
           jq --arg image "$IMAGE_BY_DIGEST" --arg id "$CONTAINER_ID" \
-             --arg origin "$ORIGIN" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" '
+             --arg origin "$ORIGIN" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" \
+             --arg aid "$PREVIEW_LOCKBOX_ID" --arg avid "$PREVIEW_LOCKBOX_VERSION" '
             {
               containerId:$id,
               description:"Isolated Telegram preview test; notifications OFF",
@@ -159,10 +173,18 @@ jobs:
               ),
               secrets: (
                 (.secrets // []) as $existing
-                | if any($existing[]; .environmentVariable=="CUTOVER_TELEGRAM_BOT_TOKEN")
-                  then $existing
-                  else $existing + [{id:$sid,versionId:$vid,key:"CUTOVER_TELEGRAM_BOT_TOKEN",environmentVariable:"CUTOVER_TELEGRAM_BOT_TOKEN"}]
-                  end
+                | ([["CUTOVER_AUTH_DATABASE_URL",$aid,$avid],
+                    ["CUTOVER_PREVIEW_DATABASE_URL",$aid,$avid],
+                    ["CUTOVER_AUTH_ALLOWED_HOST",$aid,$avid],
+                    ["CUTOVER_PREVIEW_ALLOWED_HOST",$aid,$avid],
+                    ["CUTOVER_RATE_PEPPER",$aid,$avid],
+                    ["CUTOVER_PREVIEW_CHECK_TOKEN",$aid,$avid],
+                    ["CUTOVER_TELEGRAM_BOT_TOKEN",$sid,$vid]] |
+                   reduce .[] as $item ($existing;
+                     if any(.[]; .environmentVariable==$item[0]) then .
+                     else . + [{id:$item[1],versionId:$item[2],key:$item[0],environmentVariable:$item[0]}] end
+                   )
+                )
               )
             }
             + (if .connectivity!=null then {connectivity:.connectivity} else {} end)
@@ -171,10 +193,13 @@ jobs:
             + (if .scalingPolicy!=null then {scalingPolicy:.scalingPolicy} else {} end)
             + (if .runtime!=null then {runtime:.runtime} else {} end)
           ' /tmp/preview-current.json > /tmp/preview-deploy.json
-          jq -e --arg id "$CONTAINER_ID" --arg image "$IMAGE_BY_DIGEST" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" '
+          jq -e --arg id "$CONTAINER_ID" --arg image "$IMAGE_BY_DIGEST" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" \
+             --arg aid "$PREVIEW_LOCKBOX_ID" --arg avid "$PREVIEW_LOCKBOX_VERSION" '
             .containerId==$id and .imageSpec.imageUrl==$image
             and .imageSpec.environment.ENABLE_CUTOVER_TELEGRAM=="false"
             and ([.secrets[] | select(.environmentVariable=="CUTOVER_TELEGRAM_BOT_TOKEN" and .id==$sid and .versionId==$vid and .key=="CUTOVER_TELEGRAM_BOT_TOKEN")] | length==1)
+            and ([.secrets[] | select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL" and .id==$aid and .versionId==$avid and .key=="CUTOVER_AUTH_DATABASE_URL")] | length==1)
+            and ([.secrets[] | select(.environmentVariable=="CUTOVER_AUTH_ALLOWED_HOST" and .id==$aid and .versionId==$avid and .key=="CUTOVER_AUTH_ALLOWED_HOST")] | length==1)
             and ([.secrets[] | .environmentVariable] | length == (unique | length))
           ' /tmp/preview-deploy.json >/dev/null || { echo "Final preview request guard failed"; exit 1; }
           # Set outputs, not the secret-bearing revision JSON.
