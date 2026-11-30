@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import https from "node:https";
+import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { cutoverAuthEnabled } from "@/lib/cutover-participant-server";
@@ -12,40 +12,6 @@ function authorized(actual: string | null, secret: string | undefined) {
   const a = Buffer.from(actual), b = Buffer.from(secret);
   return a.length === b.length && timingSafeEqual(a,b);
 }
-async function sendReminderViaAlternateIp(path: string, body: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const request = https.request({
-      hostname: "149.154.167.220",
-      servername: "api.telegram.org",
-      rejectUnauthorized: true,
-      method: "POST",
-      path,
-      agent: false,
-      signal: AbortSignal.timeout(7000),
-      headers: { Host: "api.telegram.org", "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(body) },
-    }, (response) => {
-      let data = "";
-      response.setEncoding("utf8");
-      response.on("data", (chunk: string) => {
-        data += chunk;
-        if (data.length > 16384) request.destroy(new Error("telegram_response_too_large"));
-      });
-      response.on("error", reject);
-      response.on("end", () => {
-        try {
-          const payload = JSON.parse(data);
-          if (response.statusCode !== 200 || payload?.ok !== true ||
-              !Number.isSafeInteger(payload?.result?.message_id)) throw new Error("telegram_send_failed");
-          resolve();
-        } catch (error) { reject(error); }
-      });
-    });
-    request.on("error", reject);
-    request.end(body);
-  });
-}
-
 export async function POST(req: NextRequest) {
   const headers = { "Cache-Control": "no-store" };
   if (!cutoverAuthEnabled() || process.env.ENABLE_CUTOVER_TELEGRAM !== "true")
@@ -165,8 +131,8 @@ export async function POST(req: NextRequest) {
       try {
         const path = `/bot${botToken}/sendMessage`;
         const body = JSON.stringify({chat_id:m.chat_id,text:preview ? `Тестовое напоминание клуба. Матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Действий не требуется.` : message,disable_web_page_preview:true});
-        if (preview || process.env.CUTOVER_TELEGRAM_USE_ALTERNATE_IP === "true") {
-          await sendReminderViaAlternateIp(path, body);
+        if (useTelegramAlternateIp()) {
+          await sendTelegramViaAlternateIp(path, body);
         } else {
           const res = await fetch(`https://api.telegram.org${path}`, {
             method:"POST",headers:{"Content-Type":"application/json"},body,
