@@ -1,7 +1,7 @@
-import type { neon } from "@neondatabase/serverless";
+import type { NeonQueryFunction } from "@neondatabase/serverless";
 import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
 
-export async function runTelegramGroupReminders(sql: ReturnType<typeof neon>, chatId: string, botToken: string) {
+export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, false>, chatId: string, botToken: string) {
   await sql`
     INSERT INTO cutover_auth.telegram_group_reminder_outbox(match_id, chat_id, window_key)
     SELECT m.id, ${chatId}::bigint, w.key
