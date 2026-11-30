@@ -1,3 +1,5 @@
+import { validateTelegramSettings, reminderWindowKey, renderTelegramTemplate } from "@/lib/cutover-telegram-settings";
+import type { TelegramSettings } from "@/lib/cutover-telegram-settings";
 import { runTelegramGroupReminders } from "@/lib/cutover-telegram-group-reminders";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
@@ -56,11 +58,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({error:"invalid_group_preview_target"},{status:400,headers});
       return NextResponse.json(await runTelegramGroupReminders(sql, groupChatId, botToken, matchId), {headers});
     }
-    if (groupChatId && !timerMatch && !manualAction) {
-      if (!/^-[1-9]\d{0,14}$/.test(groupChatId))
-        return NextResponse.json({error:"invalid_group_chat_id"},{status:503,headers});
-      return NextResponse.json(await runTelegramGroupReminders(sql, groupChatId, botToken), {headers});
+    let settings: TelegramSettings | null = null;
+    let groupResult = {ok:true,claimed:0,sent:0,failed:0,cancelled:0};
+    if (!preview) {
+      const rows = await sql`SELECT enabled,group_enabled,personal_enabled,group_chat_id,reminder_minutes,only_missing,template,revision::text FROM cutover_auth.telegram_admin_settings WHERE singleton`;
+      settings = validateTelegramSettings(rows[0]);
+      if (!settings) return NextResponse.json({error:"settings_unavailable"},{status:503,headers});
+      if (!settings.enabled) return NextResponse.json({ok:true,paused:true,claimed:0,sent:0,failed:0,cancelled:0},{headers});
+      if (settings.group_enabled) groupResult = await runTelegramGroupReminders(sql,settings.group_chat_id,botToken,null,settings,settings.personal_enabled?3:6);
+      if (!settings.personal_enabled) return NextResponse.json(groupResult,{headers});
     }
+    const windows = (settings?.reminder_minutes ?? [1440,180,30]).map(minutes=>({key:reminderWindowKey(minutes),minutes}));
+    const onlyMissing = settings?.only_missing ?? true;
     const recipients = preview ? await sql`
       SELECT p.id::text AS id FROM footy_cutover.profiles p
       JOIN cutover_auth.telegram_preferences pref ON pref.user_id=p.id
@@ -75,30 +84,28 @@ export async function POST(req: NextRequest) {
     // No prediction values are exposed in Telegram.
     await sql`
       INSERT INTO cutover_auth.telegram_reminder_outbox(match_id,user_id,window_key)
-      SELECT m.id, pref.user_id, reminder_window.window_key
+      SELECT m.id, pref.user_id, reminder_window.key
       FROM footy_cutover.matches m
       JOIN footy_cutover.stages s ON s.id=m.stage_id AND s.is_current=true AND s.status='published'
       CROSS JOIN cutover_auth.telegram_preferences pref
-      CROSS JOIN (VALUES ('24h'::text,interval '24 hours'),
-                         ('3h'::text,interval '3 hours'),
-                         ('30m'::text,interval '30 minutes')) AS reminder_window(window_key,before_deadline)
+      CROSS JOIN jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS reminder_window(key text,minutes integer)
       WHERE m.status='scheduled'
         AND (${timerMatch}::bigint IS NULL OR m.id=${timerMatch}::bigint)
         AND (${testRecipient}::uuid IS NULL OR pref.user_id=${testRecipient}::uuid)
         AND pref.enabled=true AND pref.chat_id IS NOT NULL
         AND COALESCE(m.deadline_at,m.kickoff_at)>now()
         AND CASE WHEN ${preview}::boolean THEN
-          reminder_window.window_key='24h' AND NOT EXISTS (
+          reminder_window.key='24h' AND NOT EXISTS (
             SELECT 1 FROM cutover_auth.telegram_reminder_outbox existing
             WHERE existing.match_id=m.id AND existing.user_id=pref.user_id
-              AND existing.window_key=reminder_window.window_key
+              AND existing.window_key=reminder_window.key
           )
-          ELSE COALESCE(m.deadline_at,m.kickoff_at) - reminder_window.before_deadline
+          ELSE COALESCE(m.deadline_at,m.kickoff_at) - make_interval(mins=>reminder_window.minutes)
             BETWEEN now()-interval '10 minutes' AND now()
           END
-        AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=pref.user_id)
+        AND (NOT ${onlyMissing}::boolean OR NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=pref.user_id))
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
-      ORDER BY COALESCE(m.deadline_at,m.kickoff_at), m.id, pref.user_id, reminder_window.window_key
+      ORDER BY COALESCE(m.deadline_at,m.kickoff_at), m.id, pref.user_id, reminder_window.key
       LIMIT ${preview ? 1 : null}::integer
       ON CONFLICT(match_id,user_id,window_key) DO NOTHING`;
     // Keep a single HTTP invocation below the 60s bound: at most 6 jobs * 7s Telegram timeout.
@@ -109,7 +116,8 @@ export async function POST(req: NextRequest) {
         WHERE (o.state='queued' OR (o.state='claimed' AND o.claimed_at<now()-interval '2 minutes'))
           AND (${testRecipient}::uuid IS NULL OR o.user_id=${testRecipient}::uuid)
           AND (${timerMatch}::bigint IS NULL OR o.match_id=${timerMatch}::bigint)
-        ORDER BY o.created_at,o.id LIMIT ${preview ? 1 : 6}
+        AND (${preview}::boolean OR o.window_key IN (SELECT value->>'key' FROM jsonb_array_elements(${JSON.stringify(windows)}::jsonb)))
+        ORDER BY o.created_at,o.id LIMIT ${preview ? 1 : settings?.group_enabled ? 3 : 6}
         FOR UPDATE SKIP LOCKED
       )
       UPDATE cutover_auth.telegram_reminder_outbox o
@@ -133,7 +141,8 @@ export async function POST(req: NextRequest) {
         JOIN footy_cutover.teams a ON a.id=m.away_team_id
         WHERE m.id=${matchId}::bigint AND m.status='scheduled'
           AND COALESCE(m.deadline_at,m.kickoff_at)>now()
-          AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=${userId}::uuid)
+          AND (${preview}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.personal_enabled AND cfg.revision=${settings?.revision ?? '0'}::bigint))
+          AND (NOT ${onlyMissing}::boolean OR NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=${userId}::uuid))
           AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
         LIMIT 1`;
       if (!current[0]) {
@@ -142,8 +151,7 @@ export async function POST(req: NextRequest) {
       }
       const m=current[0];
       const deadline=new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}).format(new Date(String(m.deadline)));
-      const label=job.window_key==="24h"?"за сутки":job.window_key==="3h"?"за 3 часа":"за 30 минут";
-      const message=`⚽ Клуб им. А.Н. Мурашева. Напоминание ${label} до срока подачи: нет сохранённого прогноза на матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Войди на murashevclub.ru и проверь сохранение.`;
+      const message=renderTelegramTemplate(settings?.template ?? "⚽ Напоминание клуба. Матч «{матч}». Дедлайн: {дедлайн} МСК. {сайт}", `${m.home_team} — ${m.away_team}`, deadline);
       try {
         const path = `/bot${botToken}/sendMessage`;
         const body = JSON.stringify({chat_id:m.chat_id,text:preview ? `Тестовое напоминание клуба. Матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Действий не требуется.` : message,disable_web_page_preview:true});
@@ -154,7 +162,7 @@ export async function POST(req: NextRequest) {
             method:"POST",headers:{"Content-Type":"application/json"},body,
             signal:AbortSignal.timeout(7000)
           });
-          if (!res.ok) throw new Error("telegram_http_"+res.status);
+          if (!res.ok || (await res.json())?.ok !== true) throw new Error("telegram_send_failed");
         }
         await sql`UPDATE cutover_auth.telegram_reminder_outbox SET state='sent',sent_at=now(),last_error=NULL
           WHERE id=${id}::bigint AND state='claimed'`;sent++;
@@ -165,7 +173,7 @@ export async function POST(req: NextRequest) {
       }
     }
     if (timerMatch) console.info("preview_telegram_timer", { claimed: claimed.length, sent, failed, cancelled });
-    return NextResponse.json({ok:true,claimed:claimed.length,sent,failed,cancelled},{headers});
+    return NextResponse.json({ok:true,claimed:claimed.length+groupResult.claimed,sent:sent+groupResult.sent,failed:failed+groupResult.failed,cancelled:cancelled+groupResult.cancelled},{headers});
   } catch {
     return NextResponse.json({ok:false,error:"reminder_unavailable"},{status:503,headers});
   }
