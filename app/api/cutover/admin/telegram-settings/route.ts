@@ -14,13 +14,14 @@ export async function GET(req:NextRequest) {
  try {
   if(!await actor(req))return reply({ok:false},403);
   const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
-  const [settings,participants,history]=await Promise.all([
+  const [settings,participants,history,delivery]=await Promise.all([
    sql`SELECT enabled,group_enabled,personal_enabled,group_chat_id,reminder_minutes,only_missing,template,revision::text,updated_at FROM cutover_auth.telegram_admin_settings WHERE singleton`,
    sql`SELECT p.username,(pref.chat_id IS NOT NULL) AS linked,COALESCE(pref.enabled,false) AS subscribed FROM footy_cutover.profiles p LEFT JOIN cutover_auth.telegram_preferences pref ON pref.user_id=p.id WHERE p.role='user' ORDER BY p.username`,
-   sql`SELECT changed_at,actor::text,before_settings,after_settings FROM cutover_auth.telegram_admin_settings_audit ORDER BY id DESC LIMIT 20`
+   sql`SELECT changed_at,actor::text,before_settings,after_settings FROM cutover_auth.telegram_admin_settings_audit ORDER BY id DESC LIMIT 20`,
+   sql`SELECT channel,match_id,window_key,state,attempts,sent_at,last_error FROM (SELECT 'group' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_group_reminder_outbox UNION ALL SELECT 'personal' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_reminder_outbox) d ORDER BY created_at DESC LIMIT 100`
   ]);
   if(!settings[0])return reply({ok:false,error:"settings_unavailable"},503);
-  return reply({ok:true,settings:settings[0],participants,history,transport_enabled:process.env.ENABLE_CUTOVER_TELEGRAM==="true",bot_configured:!!process.env.CUTOVER_TELEGRAM_BOT_TOKEN});
+  return reply({ok:true,settings:settings[0],participants,history,delivery,transport_enabled:process.env.ENABLE_CUTOVER_TELEGRAM==="true",bot_configured:!!process.env.CUTOVER_TELEGRAM_BOT_TOKEN});
  }catch{return reply({ok:false,error:"unavailable"},503);}
 }
 export async function POST(req:NextRequest) {
