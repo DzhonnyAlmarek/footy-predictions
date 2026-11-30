@@ -87,7 +87,15 @@ export async function POST(req: NextRequest) {
         AND (${testRecipient}::uuid IS NULL OR pref.user_id=${testRecipient}::uuid)
         AND pref.enabled=true AND pref.chat_id IS NOT NULL
         AND COALESCE(m.deadline_at,m.kickoff_at)>now()
-        AND COALESCE(m.deadline_at,m.kickoff_at) - reminder_window.before_deadline BETWEEN now()-interval '10 minutes' AND now()
+        AND CASE WHEN ${preview}::boolean THEN
+          reminder_window.window_key='24h' AND NOT EXISTS (
+            SELECT 1 FROM cutover_auth.telegram_reminder_outbox existing
+            WHERE existing.match_id=m.id AND existing.user_id=pref.user_id
+              AND existing.window_key=reminder_window.window_key
+          )
+          ELSE COALESCE(m.deadline_at,m.kickoff_at) - reminder_window.before_deadline
+            BETWEEN now()-interval '10 minutes' AND now()
+          END
         AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=pref.user_id)
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
       ORDER BY COALESCE(m.deadline_at,m.kickoff_at), m.id, pref.user_id, reminder_window.window_key
@@ -137,7 +145,7 @@ export async function POST(req: NextRequest) {
       const message=`⚽ Клуб им. А.Н. Мурашева. Напоминание ${label} до срока подачи: нет сохранённого прогноза на матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Войди на murashevclub.ru и проверь сохранение.`;
       try {
         const path = `/bot${botToken}/sendMessage`;
-        const body = JSON.stringify({chat_id:m.chat_id,text:preview ? `Тестовое напоминание. ${message}` : message,disable_web_page_preview:true});
+        const body = JSON.stringify({chat_id:m.chat_id,text:preview ? `Тестовое напоминание клуба. Матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Действий не требуется.` : message,disable_web_page_preview:true});
         if (preview) {
           await sendPreviewReminder(path, body);
         } else {
