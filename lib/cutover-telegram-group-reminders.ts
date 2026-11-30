@@ -1,23 +1,27 @@
+import { renderTelegramTemplate, reminderWindowKey } from "@/lib/cutover-telegram-settings";
+import type { TelegramSettings } from "@/lib/cutover-telegram-settings";
 import type { NeonQueryFunction } from "@neondatabase/serverless";
 import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
 
-export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, false>, chatId: string, botToken: string, previewMatchId: string | null = null) {
+export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, false>, chatId: string, botToken: string, previewMatchId: string | null = null, settings: TelegramSettings | null = null, limit = 3) {
+  if (!previewMatchId && (!settings?.enabled || !settings.group_enabled)) return {ok:true,claimed:0,sent:0,failed:0,cancelled:0};
+  const windows = (settings?.reminder_minutes ?? [1440,180,30]).map(minutes=>({key:reminderWindowKey(minutes),minutes}));
+  const onlyMissing = settings?.only_missing ?? true;
   await sql`
     INSERT INTO cutover_auth.telegram_group_reminder_outbox(match_id, chat_id, window_key)
     SELECT m.id, ${chatId}::bigint, w.key
     FROM footy_cutover.matches m
     JOIN footy_cutover.stages s ON s.id=m.stage_id AND s.is_current AND s.status='published'
-    CROSS JOIN (VALUES ('24h', interval '24 hours'), ('3h', interval '3 hours'),
-                       ('30m', interval '30 minutes')) w(key, lead)
+    CROSS JOIN jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS w(key text, minutes integer)
     WHERE m.status='scheduled' AND COALESCE(m.deadline_at,m.kickoff_at)>now()
       AND CASE WHEN ${previewMatchId}::bigint IS NULL THEN
-        COALESCE(m.deadline_at,m.kickoff_at)-w.lead BETWEEN now()-interval '10 minutes' AND now()
+        COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes) BETWEEN now()-interval '10 minutes' AND now()
       ELSE m.id=${previewMatchId}::bigint AND w.key='24h' END
       AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches t WHERE t.match_id=m.id)
-      AND EXISTS (
+      AND (NOT ${onlyMissing}::boolean OR EXISTS (
         SELECT 1 FROM footy_cutover.profiles p WHERE p.role='user'
         AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions pr WHERE pr.match_id=m.id AND pr.user_id=p.id)
-      )
+      ))
     ON CONFLICT(match_id,chat_id,window_key) DO NOTHING`;
 
   const jobs = await sql`
@@ -27,7 +31,8 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
         (state='queued' OR (state='claimed' AND claimed_at<now()-interval '2 minutes'))
       AND (${previewMatchId}::bigint IS NULL OR
           (match_id=${previewMatchId}::bigint AND window_key='24h' AND state='queued' AND attempts=0))
-      ORDER BY created_at,id LIMIT ${previewMatchId ? 1 : 6} FOR UPDATE SKIP LOCKED
+      AND (${previewMatchId !== null}::boolean OR window_key IN (SELECT value->>'key' FROM jsonb_array_elements(${JSON.stringify(windows)}::jsonb)))
+      ORDER BY created_at,id LIMIT ${previewMatchId ? 1 : limit} FOR UPDATE SKIP LOCKED
     )
     UPDATE cutover_auth.telegram_group_reminder_outbox o
     SET state='claimed',claimed_at=now(),attempts=o.attempts+1
@@ -45,10 +50,11 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
       WHERE m.id=${job.match_id}::bigint AND m.status='scheduled'
         AND COALESCE(m.deadline_at,m.kickoff_at)>now()
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches t WHERE t.match_id=m.id)
-        AND EXISTS (
+        AND (${previewMatchId !== null}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.group_enabled AND cfg.revision=${settings?.revision ?? '0'}::bigint AND cfg.group_chat_id=${chatId}))
+        AND (NOT ${onlyMissing}::boolean OR EXISTS (
           SELECT 1 FROM footy_cutover.profiles p WHERE p.role='user'
           AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions pr WHERE pr.match_id=m.id AND pr.user_id=p.id)
-        )`;
+        ))`;
     const match = matches[0];
     if (!match) {
       await sql`UPDATE cutover_auth.telegram_group_reminder_outbox SET state='cancelled'
@@ -62,7 +68,7 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
     }).format(new Date(String(match.deadline)));
     const text = previewMatchId
       ? `Тестовое напоминание клуба. Матч «${match.home} — ${match.away}». Дедлайн: ${deadline} МСК. Действий не требуется.`
-      : `⚽ Напоминание клуба. Матч «${match.home} — ${match.away}». Дедлайн: ${deadline} МСК. Проверь свой прогноз: https://www.murashevclub.ru`;
+      : renderTelegramTemplate(settings!.template, `${match.home} — ${match.away}`, deadline);
     const path = `/bot${botToken}/sendMessage`;
     const body = JSON.stringify({chat_id: chatId, text, disable_web_page_preview: true});
     try {
