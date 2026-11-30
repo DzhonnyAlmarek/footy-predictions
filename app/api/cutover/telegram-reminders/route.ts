@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import https from "node:https";
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
@@ -51,13 +51,30 @@ export async function POST(req: NextRequest) {
   if (!cutoverAuthEnabled() || process.env.ENABLE_CUTOVER_TELEGRAM !== "true")
     return NextResponse.json({error:"disabled"},{status:404,headers});
   const preview = process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview";
-  const credential = preview
-    ? req.headers.get("x-cutover-diagnostic-secret")
+  const secret = process.env.CUTOVER_REMINDER_CRON_SECRET;
+  const manualAction = req.headers.get("x-cutover-diagnostic-action") === "run-reminder-for-ken";
+  let timerMatch: string | null = null;
+  if (preview && !manualAction) {
+    const event = (await req.json().catch(() => null))?.messages?.[0];
+    const payload = event?.details?.payload;
+    const fields = typeof payload === "string" && payload.length <= 128
+      ? /^ken-preview-timer:(411):(\d{10}):([a-f0-9]{64})$/.exec(payload)
+      : null;
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const expires = Number(fields?.[2]);
+    if (secret && secret.length >= 32 && fields &&
+        event.event_metadata?.event_type === "yandex.cloud.events.serverless.triggers.TimerMessage" &&
+        event.event_metadata?.folder_id === "b1gtdrn5t149v0ckl6ql" &&
+        expires >= nowSeconds && expires <= nowSeconds + 1200) {
+      const expected = createHmac("sha256", secret)
+        .update(`ken-preview-timer:${fields[1]}:${fields[2]}`).digest("hex");
+      if (authorized(fields[3], expected)) timerMatch = fields[1];
+    }
+  }
+  const credential = preview ? req.headers.get("x-cutover-diagnostic-secret")
     : req.headers.get("authorization")?.replace(/^Bearer /,"") || null;
-  if (!authorized(credential, process.env.CUTOVER_REMINDER_CRON_SECRET))
+  if (!timerMatch && (!authorized(credential, secret) || (preview && !manualAction)))
     return NextResponse.json({error:"forbidden"},{status:403,headers});
-  if (preview && req.headers.get("x-cutover-diagnostic-action") !== "run-reminder-for-ken")
-    return NextResponse.json({error:"preview_scheduler_paused"},{status:403,headers});
   const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
   if (!botToken) return NextResponse.json({error:"bot_unconfigured"},{status:503,headers});
   try {
@@ -84,6 +101,7 @@ export async function POST(req: NextRequest) {
                          ('3h'::text,interval '3 hours'),
                          ('30m'::text,interval '30 minutes')) AS reminder_window(window_key,before_deadline)
       WHERE m.status='scheduled'
+        AND (${timerMatch}::bigint IS NULL OR m.id=${timerMatch}::bigint)
         AND (${testRecipient}::uuid IS NULL OR pref.user_id=${testRecipient}::uuid)
         AND pref.enabled=true AND pref.chat_id IS NOT NULL
         AND COALESCE(m.deadline_at,m.kickoff_at)>now()
@@ -108,6 +126,7 @@ export async function POST(req: NextRequest) {
         SELECT o.id FROM cutover_auth.telegram_reminder_outbox o
         WHERE (o.state='queued' OR (o.state='claimed' AND o.claimed_at<now()-interval '2 minutes'))
           AND (${testRecipient}::uuid IS NULL OR o.user_id=${testRecipient}::uuid)
+          AND (${timerMatch}::bigint IS NULL OR o.match_id=${timerMatch}::bigint)
         ORDER BY o.created_at,o.id LIMIT ${preview ? 1 : 6}
         FOR UPDATE SKIP LOCKED
       )
@@ -163,6 +182,7 @@ export async function POST(req: NextRequest) {
           WHERE id=${id}::bigint AND state='claimed'`;failed++;
       }
     }
+    if (timerMatch) console.info("preview_telegram_timer", { claimed: claimed.length, sent, failed, cancelled });
     return NextResponse.json({ok:true,claimed:claimed.length,sent,failed,cancelled},{headers});
   } catch {
     return NextResponse.json({ok:false,error:"reminder_unavailable"},{status:503,headers});
