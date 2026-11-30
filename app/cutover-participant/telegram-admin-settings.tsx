@@ -43,6 +43,17 @@ export default function TelegramAdminSettings({canWrite}:{canWrite:boolean}){
    const data=await r.json();setSettings({...x,revision:String(data.revision)});setMinutes(x.reminder_minutes.join(", "));setNotice("Настройки сохранены.");
   }catch{setError("Не удалось сохранить настройки.");}finally{setBusy(false);}
  }
+ async function testGroup(){
+  if(!settings||!canWrite||busy||!transport||!bot)return;
+  if(!window.confirm("Отправить одно тестовое сообщение в сохранённую группу "+settings.group_chat_id+"?"))return;
+  setBusy(true);setError("");setNotice("");
+  try{
+   const r=await fetch("/api/cutover/admin/telegram-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"test_group",chat_id:settings.group_chat_id,revision:settings.revision})});
+   if(r.status===409){setError("Лимит отправки или изменены настройки. Проверьте журнал и сохранённый ID группы.");return;}
+   if(!r.ok)throw Error();
+   setNotice("Telegram подтвердил отправку тестового сообщения.");
+  }catch{setError("Отправка не подтверждена. Проверьте группу и журнал перед повторной попыткой.");}finally{setBusy(false);}
+ }
  const stamp=(v:string|null)=>v?new Date(v).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"}):"—";
  return <section style={{border:"1px solid #aeb8bf",borderRadius:8,padding:12,margin:"16px 0"}}>
   <h3>Telegram</h3>
@@ -63,6 +74,8 @@ export default function TelegramAdminSettings({canWrite}:{canWrite:boolean}){
     <div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",border:"1px solid #aeb8bf",borderRadius:6,padding:10}}>{renderTelegramTemplate(settings.template,"Команда А — Команда Б","02.12, 19:45")}</div>
     <button type="button" disabled={busy||!canWrite} onClick={()=>void save()}>Сохранить настройки</button>
    </fieldset>
+   <button type="button" disabled={busy||!canWrite||!transport||!bot} onClick={()=>void testGroup()}>Отправить тестовое сообщение в группу</button>
+   <p><small>Используется сохранённый ID группы. Автоматическую рассылку включать не нужно. Транспорт должен быть доступен.</small></p>
    {!canWrite&&<p>Режим просмотра. Изменения отключены в окружении.</p>}
    <details><summary>Участники ({participants.length})</summary><ul>{participants.map(p=><li key={p.username}>{p.username}: {p.linked?"привязан":"не привязан"} · {p.subscribed?"подписан":"не подписан"}</li>)}</ul></details>
    <details><summary>История настроек ({history.length})</summary>{history.map((h,i)=><div key={i}><strong>{stamp(h.changed_at)}</strong><p>Рассылка: {h.before_settings.enabled?"вкл.":"выкл."} → {h.after_settings.enabled?"вкл.":"выкл."}; интервалы: {h.after_settings.reminder_minutes.join(", ")}</p></div>)}</details>
