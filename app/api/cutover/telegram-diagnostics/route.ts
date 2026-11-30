@@ -71,6 +71,64 @@ async function probeIPv4(token: string) {
   });
 }
 
+type NetworkProbe = {
+  connected: boolean;
+  tcp: boolean;
+  tls: boolean;
+  httpStatus?: number;
+  phase: "tcp" | "tls" | "http" | "complete";
+  errorType?: string;
+};
+
+// Fixed hosts and paths: no caller-controlled destination, redirect, payload or secret.
+function probeHTTPS(hostname: "ya.ru" | "api.telegram.org", path: string): Promise<NetworkProbe> {
+  return new Promise((resolve) => {
+    let tcp = false;
+    let tls = false;
+    let settled = false;
+    let request: ReturnType<typeof https.get> | undefined;
+    const finish = (result: NetworkProbe) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    try {
+      request = https.get({
+        protocol: "https:",
+        hostname,
+        path,
+        family: 4,
+        timeout: 6500,
+        agent: false,
+        headers: { "User-Agent": "MurashevClub-ConnectivityCheck/1" },
+      }, (response) => {
+        response.resume();
+        finish({
+          connected: true,
+          tcp,
+          tls,
+          httpStatus: response.statusCode || 0,
+          phase: "complete",
+        });
+      });
+      request.on("socket", (socket) => {
+        socket.on("connect", () => { tcp = true; });
+        socket.on("secureConnect", () => { tls = true; });
+      });
+      request.on("timeout", () => request?.destroy(new Error("network_timeout")));
+      request.on("error", (error: Error) => finish({
+        connected: false,
+        tcp,
+        tls,
+        phase: !tcp ? "tcp" : !tls ? "tls" : "http",
+        errorType: error.message === "network_timeout" ? "TimeoutError" : errorType(error),
+      }));
+    } catch (error) {
+      finish({ connected: false, tcp, tls, phase: "tcp", errorType: errorType(error) });
+    }
+  });
+}
+
 export async function GET(req: NextRequest) {
   const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" };
   if (
@@ -86,9 +144,13 @@ export async function GET(req: NextRequest) {
   const token = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
   if (!token) return NextResponse.json({ tokenPresent: false, error: "bot_token_missing" }, { headers });
   // No response bodies, destination addresses, credentials or chat IDs are returned.
-  const [dns, standard, ipv4] = await Promise.all([
+  const [dns, standard, ipv4, connectivity] = await Promise.all([
     Promise.race([probeDNS(), new Promise<{ error: string }>((resolve) => setTimeout(() => resolve({ error: "dns_timeout" }), 7000))]),
     probeDefault(token), probeIPv4(token),
+    Promise.all([
+      probeHTTPS("ya.ru", "/"),
+      probeHTTPS("api.telegram.org", `/bot${token}/getMe`),
+    ]).then(([control, telegram]) => ({ control, telegram })),
   ]);
-  return NextResponse.json({ tokenPresent: true, dns, standard, ipv4 }, { headers });
+  return NextResponse.json({ tokenPresent: true, dns, standard, ipv4, connectivity }, { headers });
 }
