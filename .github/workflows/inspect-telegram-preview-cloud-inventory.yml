@@ -79,6 +79,9 @@ jobs:
           get_status "Active revision metadata" \
             "https://serverless-containers.api.cloud.yandex.net/containers/v1/revisions/$rev" \
             /tmp/tg-inventory-active.json
+          jq -e --arg cid "$PREVIEW_CONTAINER_ID" --arg rev "$rev" \
+            '.containerId==$cid and .id==$rev and .status=="ACTIVE"' /tmp/tg-inventory-active.json >/dev/null
+          echo "Verified active preview revision: $rev"
           jq -r --arg cid "$PREVIEW_CONTAINER_ID" '
             "Preview container verified: " + ((.containerId==$cid)|tostring),
             "Telegram disabled in current env: " + ((.image.environment.ENABLE_CUTOVER_TELEGRAM=="false")|tostring),
