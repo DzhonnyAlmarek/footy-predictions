@@ -81,7 +81,7 @@ type NetworkProbe = {
 };
 
 // Fixed hosts and paths: no caller-controlled destination, redirect, payload or secret.
-function probeHTTPS(hostname: "ya.ru" | "api.telegram.org", path: string): Promise<NetworkProbe> {
+function probeHTTPS(hostname: "ya.ru" | "api.telegram.org" | "149.154.167.220", path: string): Promise<NetworkProbe> {
   return new Promise((resolve) => {
     let tcp = false;
     let tls = false;
@@ -93,14 +93,17 @@ function probeHTTPS(hostname: "ya.ru" | "api.telegram.org", path: string): Promi
       resolve(result);
     };
     try {
+      const servername = hostname === "149.154.167.220" ? "api.telegram.org" : hostname;
       request = https.get({
         protocol: "https:",
         hostname,
+        servername,
+        rejectUnauthorized: true,
         path,
         family: 4,
         timeout: 6500,
         agent: false,
-        headers: { "User-Agent": "MurashevClub-ConnectivityCheck/1" },
+        headers: { Host: servername, "User-Agent": "MurashevClub-ConnectivityCheck/1" },
       }, (response) => {
         response.resume();
         finish({
@@ -150,7 +153,8 @@ export async function GET(req: NextRequest) {
     Promise.all([
       probeHTTPS("ya.ru", "/"),
       probeHTTPS("api.telegram.org", `/bot${token}/getMe`),
-    ]).then(([control, telegram]) => ({ control, telegram })),
+      probeHTTPS("149.154.167.220", "/"),
+    ]).then(([control, telegram, telegramAlternate]) => ({ control, telegram, telegramAlternate })),
   ]);
   return NextResponse.json({ tokenPresent: true, dns, standard, ipv4, connectivity }, { headers });
 }
