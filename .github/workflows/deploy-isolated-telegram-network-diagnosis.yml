@@ -37,9 +37,9 @@ jobs:
       API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
 
       EXPECTED_NEON_HOST: ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
-      EXPECTED_SOURCE_SHA: bfa1726e0bfe09fd48672c166ca11a54fffd8707
+      EXPECTED_SOURCE_SHA: 57dedf65bf44535453758778bdc9d9b6e8305bad
       EXPECTED_PREVIOUS_REVISION: bba1ieelj8iof6unon52
-      IMAGE_BY_DIGEST: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98
+      IMAGE_BY_DIGEST: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:362caaf72be02add3dacb5a2de574a6e19c4f8d5ae16d8d04b299690b4290383
     steps:
       - name: Validate precise test-only target
         shell: bash
@@ -47,8 +47,8 @@ jobs:
           set -euo pipefail
           test "$FOLDER_ID" = b1gtdrn5t149v0ckl6ql
           test "$EXPECTED_NEON_HOST" = ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
-          test "$EXPECTED_SOURCE_SHA" = bfa1726e0bfe09fd48672c166ca11a54fffd8707
-          test "$IMAGE_BY_DIGEST" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98'
+          test "$EXPECTED_SOURCE_SHA" = 57dedf65bf44535453758778bdc9d9b6e8305bad
+          test "$IMAGE_BY_DIGEST" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:362caaf72be02add3dacb5a2de574a6e19c4f8d5ae16d8d04b299690b4290383'
           echo "Only isolated preview target authorized; Telegram getMe diagnostics only; source: $EXPECTED_SOURCE_SHA"
       - name: Check out exact reviewed private diagnostic source
         uses: actions/checkout@v4
