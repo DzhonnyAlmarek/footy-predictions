@@ -50,9 +50,12 @@ export async function POST(req: NextRequest) {
   const headers = { "Cache-Control": "no-store" };
   if (!cutoverAuthEnabled() || process.env.ENABLE_CUTOVER_TELEGRAM !== "true")
     return NextResponse.json({error:"disabled"},{status:404,headers});
-  if (!authorized(req.headers.get("authorization")?.replace(/^Bearer /,"") || null,process.env.CUTOVER_REMINDER_CRON_SECRET))
-    return NextResponse.json({error:"forbidden"},{status:403,headers});
   const preview = process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview";
+  const credential = preview
+    ? req.headers.get("x-cutover-diagnostic-secret")
+    : req.headers.get("authorization")?.replace(/^Bearer /,"") || null;
+  if (!authorized(credential, process.env.CUTOVER_REMINDER_CRON_SECRET))
+    return NextResponse.json({error:"forbidden"},{status:403,headers});
   if (preview && req.headers.get("x-cutover-diagnostic-action") !== "run-reminder-for-ken")
     return NextResponse.json({error:"preview_scheduler_paused"},{status:403,headers});
   const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
