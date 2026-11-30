@@ -1,3 +1,4 @@
+import { runTelegramGroupReminders } from "@/lib/cutover-telegram-group-reminders";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
 import { NextRequest, NextResponse } from "next/server";
@@ -46,6 +47,12 @@ export async function POST(req: NextRequest) {
   if (!botToken) return NextResponse.json({error:"bot_unconfigured"},{status:503,headers});
   try {
     const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
+    const groupChatId = process.env.CUTOVER_TELEGRAM_GROUP_CHAT_ID?.trim();
+    if (groupChatId && !timerMatch && !manualAction) {
+      if (!/^-[1-9]\d{0,14}$/.test(groupChatId))
+        return NextResponse.json({error:"invalid_group_chat_id"},{status:503,headers});
+      return NextResponse.json(await runTelegramGroupReminders(sql, groupChatId, botToken), {headers});
+    }
     const recipients = preview ? await sql`
       SELECT p.id::text AS id FROM footy_cutover.profiles p
       JOIN cutover_auth.telegram_preferences pref ON pref.user_id=p.id
