@@ -20,8 +20,10 @@ export async function POST(req: NextRequest) {
   const preview = process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview";
   const secret = process.env.CUTOVER_REMINDER_CRON_SECRET;
   const manualAction = req.headers.get("x-cutover-diagnostic-action") === "run-reminder-for-ken";
+  const groupPreview = preview &&
+    req.headers.get("x-cutover-diagnostic-action") === "run-group-reminder-preview";
   let timerMatch: string | null = null;
-  if (preview && !manualAction) {
+  if (preview && !manualAction && !groupPreview) {
     const event = (await req.json().catch(() => null))?.messages?.[0];
     const payload = event?.details?.payload;
     const fields = typeof payload === "string" && payload.length <= 128
@@ -41,13 +43,19 @@ export async function POST(req: NextRequest) {
   const credential = preview ? req.headers.get("x-cutover-diagnostic-secret")
     : req.headers.get("x-cutover-reminder-secret") ??
       (req.headers.get("authorization")?.replace(/^Bearer /,"") || null);
-  if (!timerMatch && (!authorized(credential, secret) || (preview && !manualAction)))
+  if (!timerMatch && (!authorized(credential, secret) || (preview && !manualAction && !groupPreview)))
     return NextResponse.json({error:"forbidden"},{status:403,headers});
   const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
   if (!botToken) return NextResponse.json({error:"bot_unconfigured"},{status:503,headers});
   try {
     const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
     const groupChatId = process.env.CUTOVER_TELEGRAM_GROUP_CHAT_ID?.trim();
+    if (groupPreview) {
+      const matchId = req.headers.get("x-cutover-preview-match-id");
+      if (groupChatId !== "-5011165096" || !matchId || !/^[1-9]\d{0,14}$/.test(matchId))
+        return NextResponse.json({error:"invalid_group_preview_target"},{status:400,headers});
+      return NextResponse.json(await runTelegramGroupReminders(sql, groupChatId, botToken, matchId), {headers});
+    }
     if (groupChatId && !timerMatch && !manualAction) {
       if (!/^-[1-9]\d{0,14}$/.test(groupChatId))
         return NextResponse.json({error:"invalid_group_chat_id"},{status:503,headers});
