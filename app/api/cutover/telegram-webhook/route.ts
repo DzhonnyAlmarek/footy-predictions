@@ -1,3 +1,4 @@
+import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
@@ -13,10 +14,16 @@ function secretMatches(actual: string | null, expected: string | undefined) {
 }
 async function sendConfirmation(botToken: string, chatId: number, message: string): Promise<void> {
   try {
-    const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    const path = `/bot${botToken}/sendMessage`;
+    const body = JSON.stringify({ chat_id: chatId, text: message });
+    if (useTelegramAlternateIp()) {
+      await sendTelegramViaAlternateIp(path, body);
+      return;
+    }
+    const response = await fetch(`https://api.telegram.org${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: message }),
+      body,
       signal: AbortSignal.timeout(7000),
     });
     if (!response.ok) {
