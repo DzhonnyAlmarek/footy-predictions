@@ -57,6 +57,14 @@ Official integration specification: https://yandex.cloud/ru/docs/api-gateway/con
 - **Not yet confirmed:** active version IDs and entry-key metadata, scoped `lockbox.payloadViewer` grants to the preview runtime account `ajekinma5dcn8agcht7a`, revision secret bindings, and successful live test.
 - Do NOT redeploy the preview until verifying pinned versions and preserving every existing environment setting and six Neon/auth Lockbox bindings. Continue with `ENABLE_CUTOVER_TELEGRAM=false`; do not register Telegram webhook or scheduler.
 
+## Active Telegram preview Lockbox versions (owner-confirmed 30 Nov 2026)
+
+- Webhook secret `e6qck82pj85ongg2qmq2`, ACTIVE version `e6q3jr21qne1d2umkc5m`, key `CUTOVER_TELEGRAM_WEBHOOK_SECRET`.
+- Reminder cron secret `e6qv9i4dgr8kausqset3`, ACTIVE version `e6qhdqnl1lvbiidqrk05`, key `CUTOVER_REMINDER_CRON_SECRET`.
+- Both statuses/keys were verified via `yc lockbox secret list-versions` without reading payload values.
+- Next: read access bindings on **each** secret and check that test runtime SA `ajekinma5dcn8agcht7a` has `lockbox.payloadViewer` individually. Do not assign folder-wide rights.
+- Preserve existing Neon/auth references, runtime flags, and Telegram disabled state during any future isolated revision deployment.
+
 ## Pre-deployment checklist (read-only until authorized)
 
 - Confirm live preview container ID and revision, existing IAM permissions and gateway availability in folder `b1gtdrn5t149v0ckl6ql`.
