@@ -95,6 +95,7 @@ export async function middleware(req: NextRequest) {
     "/api/cutover/telegram",
     "/api/cutover/telegram-webhook",
     "/api/cutover/telegram-reminders",
+    "/api/cutover/telegram-diagnostics",
     "/api/cutover/admin/prediction-control",
   ]);
   const isCutoverCandidate = process.env.DEPLOY_TARGET === "yandex-neon-production-candidate" &&
