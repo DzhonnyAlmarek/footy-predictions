@@ -37,8 +37,8 @@ jobs:
       API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
 
       EXPECTED_NEON_HOST: ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
-      EXPECTED_SOURCE_SHA: 06f116d8922da5858e09522a7eed24fd71652ebd
-      EXPECTED_PREVIOUS_REVISION: bbaqj7831udvfd09th5s
+      EXPECTED_SOURCE_SHA: 40d32a974303e3e45f13560e226fc2ba0fa5cb36
+      EXPECTED_PREVIOUS_REVISION: bbau3sivjcsstdsphej6
       IMAGE_BY_DIGEST: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:362caaf72be02add3dacb5a2de574a6e19c4f8d5ae16d8d04b299690b4290383
     steps:
       - name: Validate precise test-only target
@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           test "$FOLDER_ID" = b1gtdrn5t149v0ckl6ql
           test "$EXPECTED_NEON_HOST" = ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
-          test "$EXPECTED_SOURCE_SHA" = 06f116d8922da5858e09522a7eed24fd71652ebd
+          test "$EXPECTED_SOURCE_SHA" = 40d32a974303e3e45f13560e226fc2ba0fa5cb36
           test "$IMAGE_BY_DIGEST" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:362caaf72be02add3dacb5a2de574a6e19c4f8d5ae16d8d04b299690b4290383'
           echo "Only isolated preview target authorized; private Telegram diagnostics and manually authorized test send; source: $EXPECTED_SOURCE_SHA"
       - name: Check out exact reviewed private diagnostic source
