@@ -6,9 +6,9 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function matchesBearer(header: string | null, expected: string | undefined): boolean {
-  if (!header || !header.startsWith("Bearer ") || !expected || expected.length < 32) return false;
-  const supplied = Buffer.from(header.slice(7));
+function matchesSecret(header: string | null, expected: string | undefined): boolean {
+  if (!header || !expected || expected.length < 32) return false;
+  const supplied = Buffer.from(header);
   const reference = Buffer.from(expected);
   return supplied.length === reference.length && timingSafeEqual(supplied, reference);
 }
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
   ) {
     return NextResponse.json({ error: "not_found" }, { status: 404, headers });
   }
-  if (!matchesBearer(req.headers.get("authorization"), process.env.CUTOVER_REMINDER_CRON_SECRET)) {
+  if (!matchesSecret(req.headers.get("x-cutover-diagnostic-secret"), process.env.CUTOVER_REMINDER_CRON_SECRET)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403, headers });
   }
   const token = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
