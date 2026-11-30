@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import https from "node:https";
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { cutoverAuthEnabled } from "@/lib/cutover-participant-server";
@@ -11,16 +12,62 @@ function authorized(actual: string | null, secret: string | undefined) {
   const a = Buffer.from(actual), b = Buffer.from(secret);
   return a.length === b.length && timingSafeEqual(a,b);
 }
+async function sendPreviewReminder(path: string, body: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const request = https.request({
+      hostname: "149.154.167.220",
+      servername: "api.telegram.org",
+      rejectUnauthorized: true,
+      method: "POST",
+      path,
+      agent: false,
+      signal: AbortSignal.timeout(7000),
+      headers: { Host: "api.telegram.org", "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(body) },
+    }, (response) => {
+      let data = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        data += chunk;
+        if (data.length > 16384) request.destroy(new Error("telegram_response_too_large"));
+      });
+      response.on("error", reject);
+      response.on("end", () => {
+        try {
+          const payload = JSON.parse(data);
+          if (response.statusCode !== 200 || payload?.ok !== true ||
+              !Number.isSafeInteger(payload?.result?.message_id)) throw new Error("telegram_send_failed");
+          resolve();
+        } catch (error) { reject(error); }
+      });
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+
 export async function POST(req: NextRequest) {
   const headers = { "Cache-Control": "no-store" };
   if (!cutoverAuthEnabled() || process.env.ENABLE_CUTOVER_TELEGRAM !== "true")
     return NextResponse.json({error:"disabled"},{status:404,headers});
   if (!authorized(req.headers.get("authorization")?.replace(/^Bearer /,"") || null,process.env.CUTOVER_REMINDER_CRON_SECRET))
     return NextResponse.json({error:"forbidden"},{status:403,headers});
+  const preview = process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview";
+  if (preview && req.headers.get("x-cutover-diagnostic-action") !== "run-reminder-for-ken")
+    return NextResponse.json({error:"preview_scheduler_paused"},{status:403,headers});
   const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
   if (!botToken) return NextResponse.json({error:"bot_unconfigured"},{status:503,headers});
   try {
     const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
+    const recipients = preview ? await sql`
+      SELECT p.id::text AS id FROM footy_cutover.profiles p
+      JOIN cutover_auth.telegram_preferences pref ON pref.user_id=p.id
+      JOIN cutover_auth.participant_credentials c ON c.user_id=p.id
+      WHERE lower(p.username) IN ('кен', 'ken') AND c.enabled
+        AND pref.enabled AND pref.chat_id IS NOT NULL LIMIT 2` : [];
+    if (preview && recipients.length !== 1)
+      return NextResponse.json({error:"test_recipient_unavailable"},{status:409,headers});
+    const testRecipient = preview ? String(recipients[0].id) : null;
     // Per-match deadlines, not tour dates. Only explicit opt-in participants.
     // 10-minute windows allow for a 5-minute scheduler with reasonable jitter.
     // No prediction values are exposed in Telegram.
@@ -34,19 +81,23 @@ export async function POST(req: NextRequest) {
                          ('3h'::text,interval '3 hours'),
                          ('30m'::text,interval '30 minutes')) AS reminder_window(window_key,before_deadline)
       WHERE m.status='scheduled'
+        AND (${testRecipient}::uuid IS NULL OR pref.user_id=${testRecipient}::uuid)
         AND pref.enabled=true AND pref.chat_id IS NOT NULL
         AND COALESCE(m.deadline_at,m.kickoff_at)>now()
         AND COALESCE(m.deadline_at,m.kickoff_at) - reminder_window.before_deadline BETWEEN now()-interval '10 minutes' AND now()
         AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=pref.user_id)
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
+      ORDER BY COALESCE(m.deadline_at,m.kickoff_at), m.id, pref.user_id, reminder_window.window_key
+      LIMIT ${preview ? 1 : null}::integer
       ON CONFLICT(match_id,user_id,window_key) DO NOTHING`;
     // Keep a single HTTP invocation below the 60s bound: at most 6 jobs * 7s Telegram timeout.
     // A worker acquires each message once (with a lease for crashed workers).
     const claimed = await sql`
       WITH candidates AS (
         SELECT o.id FROM cutover_auth.telegram_reminder_outbox o
-        WHERE o.state='queued' OR (o.state='claimed' AND o.claimed_at<now()-interval '2 minutes')
-        ORDER BY o.created_at,o.id LIMIT 6
+        WHERE (o.state='queued' OR (o.state='claimed' AND o.claimed_at<now()-interval '2 minutes'))
+          AND (${testRecipient}::uuid IS NULL OR o.user_id=${testRecipient}::uuid)
+        ORDER BY o.created_at,o.id LIMIT ${preview ? 1 : 6}
         FOR UPDATE SKIP LOCKED
       )
       UPDATE cutover_auth.telegram_reminder_outbox o
@@ -82,12 +133,17 @@ export async function POST(req: NextRequest) {
       const label=job.window_key==="24h"?"за сутки":job.window_key==="3h"?"за 3 часа":"за 30 минут";
       const message=`⚽ Клуб им. А.Н. Мурашева. Напоминание ${label} до срока подачи: нет сохранённого прогноза на матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Войди на murashevclub.ru и проверь сохранение.`;
       try {
-        const res=await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`,{
-          method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({chat_id:m.chat_id,text:message,disable_web_page_preview:true}),
-          signal:AbortSignal.timeout(7000)
-        });
-        if (!res.ok) throw new Error("telegram_http_"+res.status);
+        const path = `/bot${botToken}/sendMessage`;
+        const body = JSON.stringify({chat_id:m.chat_id,text:preview ? `Тестовое напоминание. ${message}` : message,disable_web_page_preview:true});
+        if (preview) {
+          await sendPreviewReminder(path, body);
+        } else {
+          const res = await fetch(`https://api.telegram.org${path}`, {
+            method:"POST",headers:{"Content-Type":"application/json"},body,
+            signal:AbortSignal.timeout(7000)
+          });
+          if (!res.ok) throw new Error("telegram_http_"+res.status);
+        }
         await sql`UPDATE cutover_auth.telegram_reminder_outbox SET state='sent',sent_at=now(),last_error=NULL
           WHERE id=${id}::bigint AND state='claimed'`;sent++;
       } catch {
