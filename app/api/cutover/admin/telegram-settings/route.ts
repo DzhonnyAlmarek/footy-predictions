@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { authenticatedCutoverIdentity, cutoverAuthEnabled, CUTOVER_COOKIE, CUTOVER_HEADERS } from "@/lib/cutover-participant-server";
+import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
 import { validateTelegramSettings } from "@/lib/cutover-telegram-settings";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -37,6 +38,38 @@ export async function POST(req:NextRequest) {
   if(new TextEncoder().encode(raw).length>8192)return reply({ok:false},413);
   let body:unknown;
   try{body=JSON.parse(raw);}catch{return reply({ok:false,error:"invalid_json"},400);}
+  if(body && typeof body==="object" && "action" in body && body.action==="test_group"){
+   const input=body as {chat_id?:unknown;revision?:unknown};
+   if(typeof input.chat_id!=="string"||!/^-[1-9][0-9]{0,14}$/.test(input.chat_id)||typeof input.revision!=="string"||!/^[1-9][0-9]{0,17}$/.test(input.revision))return reply({ok:false,error:"invalid_target"},400);
+   const preview=process.env.DEPLOY_TARGET==="yandex-neon-cutover-preview";
+   if(preview&&input.chat_id!=="-5011165096")return reply({ok:false,error:"invalid_preview_target"},403);
+   const token=process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
+   if(process.env.ENABLE_CUTOVER_TELEGRAM!=="true"||!token)return reply({ok:false,error:"transport_disabled"},503);
+   const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
+   const claimed=await sql`
+    INSERT INTO cutover_auth.telegram_admin_test_send(minute_bucket,actor,chat_id)
+    SELECT floor(extract(epoch FROM now())/60)::bigint,${identity.userId}::uuid,group_chat_id
+    FROM cutover_auth.telegram_admin_settings
+    WHERE singleton AND revision=${input.revision}::bigint AND group_chat_id=${input.chat_id}
+    ON CONFLICT DO NOTHING RETURNING minute_bucket::text`;
+   if(!claimed.length)return reply({ok:false,error:"rate_limit_or_settings_changed"},409);
+   const bucket=String(claimed[0].minute_bucket);
+   const path="/bot"+token+"/sendMessage";
+   const payload=JSON.stringify({chat_id:input.chat_id,text:"Тестовое сообщение клуба из панели администратора. Действий не требуется.",disable_web_page_preview:true});
+   try{
+    if(useTelegramAlternateIp())await sendTelegramViaAlternateIp(path,payload);
+    else {
+     const res=await fetch("https://api.telegram.org"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:payload,signal:AbortSignal.timeout(7000)});
+     const data=await res.json();
+     if(!res.ok||data?.ok!==true||!Number.isSafeInteger(data?.result?.message_id))throw Error("delivery_failed");
+    }
+   }catch{
+    await sql`UPDATE cutover_auth.telegram_admin_test_send SET state='failed',finished_at=now() WHERE minute_bucket=${bucket}::bigint`;
+    return reply({ok:false,error:"delivery_unconfirmed"},502);
+   }
+   await sql`UPDATE cutover_auth.telegram_admin_test_send SET state='sent',finished_at=now() WHERE minute_bucket=${bucket}::bigint`;
+   return reply({ok:true});
+  }
   const x=validateTelegramSettings(body);
   if(!x)return reply({ok:false,error:"invalid_settings"},400);
   const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
