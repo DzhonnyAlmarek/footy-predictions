@@ -154,7 +154,10 @@ export async function GET(req: NextRequest) {
       probeHTTPS("ya.ru", "/"),
       probeHTTPS("api.telegram.org", `/bot${token}/getMe`),
       probeHTTPS("149.154.167.220", "/"),
-    ]).then(([control, telegram, telegramAlternate]) => ({ control, telegram, telegramAlternate })),
+      probeHTTPS("149.154.167.220", `/bot${token}/getMe`),
+    ]).then(([control, telegram, telegramAlternate, telegramAlternateGetMe]) => ({
+      control, telegram, telegramAlternate, telegramAlternateGetMe,
+    })),
   ]);
   return NextResponse.json({ tokenPresent: true, dns, standard, ipv4, connectivity }, { headers });
 }
