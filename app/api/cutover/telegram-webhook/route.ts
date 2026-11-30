@@ -11,6 +11,25 @@ function secretMatches(actual: string | null, expected: string | undefined) {
   const a = Buffer.from(actual), b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a,b);
 }
+async function sendConfirmation(botToken: string, chatId: number, message: string): Promise<void> {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: message }),
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!response.ok) {
+      // Do not log response bodies: Telegram may include private chat metadata.
+      console.error("cutover_telegram_confirmation_failed", { httpStatus: response.status });
+    }
+  } catch (error) {
+    // No bot token, chat identifier, request body or link token in diagnostics.
+    console.error("cutover_telegram_confirmation_transport_error", {
+      errorType: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
 export async function POST(req: NextRequest) {
   if (!cutoverAuthEnabled() || process.env.ENABLE_CUTOVER_TELEGRAM !== "true") return new Response(null, { status: 404 });
   if (!secretMatches(req.headers.get("x-telegram-bot-api-secret-token"), process.env.CUTOVER_TELEGRAM_WEBHOOK_SECRET))
@@ -28,11 +47,7 @@ export async function POST(req: NextRequest) {
       await sql`UPDATE cutover_auth.telegram_preferences SET enabled=false,updated_at=now()
         WHERE chat_id=${chat.id}::bigint`;
       const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
-      if (botToken) await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`,{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({chat_id:chat.id,text:"Напоминания Клуба им. А.Н. Мурашева отключены. Для повторного подключения открой кабинет участника."}),
-        signal:AbortSignal.timeout(7000)
-      }).catch(() => undefined);
+      if (botToken) await sendConfirmation(botToken, chat.id, "Напоминания Клуба им. А.Н. Мурашева отключены. Для повторного подключения открой кабинет участника.");
       return ok();
     }
     const match = new RegExp("^/start ([a-f0-9]{48})$").exec(command);
@@ -72,11 +87,7 @@ export async function POST(req: NextRequest) {
     if (!linked[0]?.user_id) return ok();
     const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
     if (botToken) {
-      await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({chat_id:chat.id,text:"Клуб им. А.Н. Мурашева: напоминания о несохранённых прогнозах подключены."}),
-        signal:AbortSignal.timeout(7000)
-      }).catch(() => undefined);
+      await sendConfirmation(botToken, chat.id, "Клуб им. А.Н. Мурашева: напоминания о несохранённых прогнозах подключены.");
     }
     return ok();
   } catch {
