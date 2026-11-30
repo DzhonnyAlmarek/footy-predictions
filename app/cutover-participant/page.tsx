@@ -431,7 +431,7 @@ export default function CutoverParticipantPage() {
       const data=await response.json();
       if (action==="link") {
         setTelegramLink(data.link || "");
-        setMessage("Ссылка действует 10 минут. Открой бота и нажми Start. Затем обнови страницу для проверки подключения.");
+        setMessage("Ссылка с новым кодом действует 10 минут. Открой её и нажми Start в Telegram. Обычная команда /start без кода не привязывает аккаунт.");
       } else {
         setTelegramLink("");
         setTelegramState(prev=>prev?{...prev,subscribed:false}:prev);
@@ -1410,9 +1410,10 @@ export default function CutoverParticipantPage() {
           <strong>Telegram-напоминания</strong>
           <p style={{margin:"6px 0"}}>{telegramState.subscribed ? "Подключены: уведомления за сутки, 3 часа и 30 минут до дедлайна." : "Не подключены. Уведомления отправляются только с твоего согласия."}</p>
           {telegramState.subscribed
-            ? <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("disable")}>Отключить</button>
+            ? <><button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("disable")}>Отключить</button>{" "}
+                <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Переподключить Telegram</button></>
             : <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Подключить Telegram</button>}
-          {telegramLink && <p><a href={telegramLink} target="_blank" rel="noopener noreferrer">Открыть Telegram-бота</a> (ссылка действует 10 минут)</p>}
+          {telegramLink && <p><a href={telegramLink} target="_blank" rel="noopener noreferrer">Открыть Telegram-бота с новым кодом</a> (ссылка действует 10 минут; нажми Start в Telegram)</p>}
           <button type="button" disabled={telegramBusy} onClick={()=>void fetch("/api/cutover/telegram",{cache:"no-store"}).then(r=>r.json()).then(setTelegramState).catch(()=>setMessage("Не удалось проверить Telegram."))} style={{marginLeft:8}}>Проверить подключение</button>
         </div>}
 
