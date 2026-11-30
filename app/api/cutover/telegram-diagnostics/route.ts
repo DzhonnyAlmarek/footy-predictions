@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { lookup, resolve4, resolve6 } from "node:dns/promises";
 import https from "node:https";
+import { neon } from "@neondatabase/serverless";
+import { cutoverAuthEnabled } from "@/lib/cutover-participant-server";
 import { NextRequest, NextResponse } from "next/server";
 
 // Read-only diagnostic on the isolated private preview container.
@@ -160,4 +162,71 @@ export async function GET(req: NextRequest) {
     })),
   ]);
   return NextResponse.json({ tokenPresent: true, dns, standard, ipv4, connectivity }, { headers });
+}
+
+export async function POST(req: NextRequest) {
+  const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" };
+  const reply = (body: object, status: number) => NextResponse.json(body, { headers, status });
+  if (process.env.DEPLOY_TARGET !== "yandex-neon-cutover-preview" ||
+      process.env.ENABLE_CUTOVER_PREVIEW !== "true" ||
+      process.env.ENABLE_CUTOVER_TELEGRAM !== "true" || !cutoverAuthEnabled()) {
+    return reply({ error: "not_found" }, 404);
+  }
+  if (!matchesSecret(req.headers.get("x-cutover-diagnostic-secret"), process.env.CUTOVER_REMINDER_CRON_SECRET) ||
+      req.headers.get("x-cutover-diagnostic-action") !== "send-test-to-ken") {
+    return reply({ error: "forbidden" }, 403);
+  }
+  const token = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
+  if (!token) return reply({ error: "bot_token_missing" }, 503);
+  try {
+    const sql = neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
+    const recipients = await sql`
+      SELECT pref.chat_id::text AS chat_id
+      FROM cutover_auth.telegram_preferences pref
+      JOIN footy_cutover.profiles p ON p.id=pref.user_id
+      JOIN cutover_auth.participant_credentials c ON c.user_id=p.id
+      WHERE lower(p.username) IN ('кен', 'ken') AND c.enabled
+        AND pref.enabled AND pref.chat_id IS NOT NULL
+      LIMIT 2`;
+    if (recipients.length !== 1) return reply({ error: "test_recipient_unavailable" }, 409);
+    const body = JSON.stringify({
+      chat_id: recipients[0].chat_id,
+      text: "Тестовое сообщение клуба им. А.Н. Мурашева. Действий не требуется.",
+    });
+    const result = await new Promise<{ status: number; accepted: boolean; messageId?: number }>((resolve, reject) => {
+      const request = https.request({
+        hostname: "149.154.167.220",
+        servername: "api.telegram.org",
+        rejectUnauthorized: true,
+        method: "POST",
+        path: `/bot${token}/sendMessage`,
+        agent: false,
+        signal: AbortSignal.timeout(7000),
+        headers: { Host: "api.telegram.org", "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body) },
+      }, (response) => {
+        let data = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          data += chunk;
+          if (data.length > 16384) request.destroy(new Error("telegram_response_too_large"));
+        });
+        response.on("error", reject);
+        response.on("end", () => {
+          const status = response.statusCode ?? 0;
+          try {
+            const payload = JSON.parse(data);
+            const messageId = payload?.result?.message_id;
+            const accepted = status === 200 && payload?.ok === true && Number.isSafeInteger(messageId);
+            resolve({ status, accepted, messageId: accepted ? messageId : undefined });
+          } catch { resolve({ status, accepted: false }); }
+        });
+      });
+      request.on("error", reject);
+      request.end(body);
+    });
+    return reply(result, result.accepted ? 200 : 502);
+  } catch {
+    return reply({ error: "test_delivery_unconfirmed" }, 502);
+  }
 }
