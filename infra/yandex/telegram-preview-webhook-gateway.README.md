@@ -49,6 +49,14 @@ Official integration specification: https://yandex.cloud/ru/docs/api-gateway/con
 - Telegram is still disabled; webhook is **not** registered. The app currently lacks webhook and scheduler secret bindings in the active preview revision. **Do not call Telegram `setWebhook` yet.**
 - The checked-in YAML remains an example with placeholder; updating the existing provisioned gateway from it would be unsafe. Always verify current gateway spec before any subsequent update.
 
+## Lockbox test-only secrets created (owner-confirmed 30 Nov 2026)
+
+- `footy-telegram-preview-webhook-secret`: `e6qck82pj85ongg2qmq2`; expected entry key `CUTOVER_TELEGRAM_WEBHOOK_SECRET`.
+- `footy-telegram-preview-cron-secret`: `e6qv9i4dgr8kausqset3`; expected entry key `CUTOVER_REMINDER_CRON_SECRET`.
+- Owner's PowerShell script reported both `CREATED` and `DONE`. No payloads were shared.
+- **Not yet confirmed:** active version IDs and entry-key metadata, scoped `lockbox.payloadViewer` grants to the preview runtime account `ajekinma5dcn8agcht7a`, revision secret bindings, and successful live test.
+- Do NOT redeploy the preview until verifying pinned versions and preserving every existing environment setting and six Neon/auth Lockbox bindings. Continue with `ENABLE_CUTOVER_TELEGRAM=false`; do not register Telegram webhook or scheduler.
+
 ## Pre-deployment checklist (read-only until authorized)
 
 - Confirm live preview container ID and revision, existing IAM permissions and gateway availability in folder `b1gtdrn5t149v0ckl6ql`.
