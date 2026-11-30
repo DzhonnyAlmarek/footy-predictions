@@ -87,7 +87,8 @@ export async function GET(req: NextRequest) {
   if (!token) return NextResponse.json({ tokenPresent: false, error: "bot_token_missing" }, { headers });
   // No response bodies, destination addresses, credentials or chat IDs are returned.
   const [dns, standard, ipv4] = await Promise.all([
-    probeDNS(), probeDefault(token), probeIPv4(token),
+    Promise.race([probeDNS(), new Promise<{ error: string }>((resolve) => setTimeout(() => resolve({ error: "dns_timeout" }), 7000))]),
+    probeDefault(token), probeIPv4(token),
   ]);
   return NextResponse.json({ tokenPresent: true, dns, standard, ipv4 }, { headers });
 }
