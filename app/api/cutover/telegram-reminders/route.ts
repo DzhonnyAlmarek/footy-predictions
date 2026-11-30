@@ -38,7 +38,8 @@ export async function POST(req: NextRequest) {
     }
   }
   const credential = preview ? req.headers.get("x-cutover-diagnostic-secret")
-    : req.headers.get("authorization")?.replace(/^Bearer /,"") || null;
+    : req.headers.get("x-cutover-reminder-secret") ??
+      (req.headers.get("authorization")?.replace(/^Bearer /,"") || null);
   if (!timerMatch && (!authorized(credential, secret) || (preview && !manualAction)))
     return NextResponse.json({error:"forbidden"},{status:403,headers});
   const botToken = process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
