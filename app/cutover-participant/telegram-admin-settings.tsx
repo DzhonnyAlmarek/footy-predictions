@@ -19,7 +19,9 @@ export default function TelegramAdminSettings(){
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState("");
  const [error,setError]=useState("");
+ const [feedbackTarget,setFeedbackTarget]=useState<"load"|"save"|"test">("load");
  async function refresh(){
+  setFeedbackTarget("load");
   setBusy(true);setError("");setNotice("");
   try{
    const r=await fetch("/api/cutover/admin/telegram-settings",{cache:"no-store"});
@@ -35,6 +37,7 @@ export default function TelegramAdminSettings(){
  useEffect(()=>{void refresh();},[]);
  async function save(){
   if(!settings||!canWrite||busy)return;
+  setFeedbackTarget("save");setNotice("");
   const x=validateTelegramSettings({...settings,reminder_minutes:minutes});
   if(!x){setError("Проверьте параметры: 1–10 разных интервалов, кратных 5 минутам (5–10080), ID группы и текст.");return;}
   if(x.enabled&&!window.confirm("Сохранить настройки с включённой автоматической рассылкой?"))return;
@@ -44,12 +47,12 @@ export default function TelegramAdminSettings(){
    if(r.status===409){setError("Настройки уже изменены. Обновите форму.");return;}
    if(!r.ok)throw Error();
    const data=await r.json();setSettings({...x,revision:String(data.revision)});setMinutes(x.reminder_minutes);setNotice("Настройки сохранены.");
-  }catch{setError("Не удалось сохранить настройки.");}finally{setBusy(false);}
+  }catch(e){setError(e instanceof TypeError?"Нет соединения с сервером. Проверь доступ к сайту и повтори сохранение.":"Не удалось сохранить настройки.");}finally{setBusy(false);}
  }
  async function testGroup(){
   if(!settings||!canWrite||busy||!transport||!bot)return;
   if(!window.confirm("Отправить одно тестовое сообщение в сохранённую группу "+settings.group_chat_id+"?"))return;
-  setBusy(true);setError("");setNotice("");
+  setFeedbackTarget("test");setBusy(true);setError("");setNotice("");
   try{
    const r=await fetch("/api/cutover/admin/telegram-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"test_group",chat_id:settings.group_chat_id,revision:settings.revision})});
    if(r.status===409){setError("Лимит отправки или изменены настройки. Проверьте журнал и сохранённый ID группы.");return;}
@@ -59,12 +62,12 @@ export default function TelegramAdminSettings(){
  }
  const stamp=(v:string|null)=>v?new Date(v).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"}):"—";
  const duration=(n:number)=>[Math.floor(n/60)?Math.floor(n/60)+" ч":"",n%60?n%60+" мин":""].filter(Boolean).join(" ");
- const addInterval=()=>{const n=newHours*60+newMinutes;if(!Number.isInteger(n)||n<5||n>10080||n%5||minutes.includes(n)||minutes.length>=10){setError("Укажи новый интервал от 5 минут до 7 суток, с шагом 5 минут.");return;}setMinutes([...minutes,n].sort((a,b)=>b-a));setError("");};
+ const addInterval=()=>{setFeedbackTarget("save");setNotice("");const n=newHours*60+newMinutes;if(!Number.isInteger(n)||n<5||n>10080||n%5||minutes.includes(n)||minutes.length>=10){setError("Укажи новый интервал от 5 минут до 7 суток, с шагом 5 минут.");return;}setMinutes([...minutes,n].sort((a,b)=>b-a));setError("");};
  return <details className="telegram-admin" open>
   <summary>Telegram — управление уведомлениями</summary>
   <p>@MurashevClubBot · Бот: {bot?"настроен":"не настроен"} · Транспорт: {transport?"доступен":"выключен"}</p>
   <button type="button" disabled={busy} onClick={()=>void refresh()}>Обновить</button>
-  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {feedbackTarget==="load"&&error&&<p role="alert" style={{color:"#a12d28",fontWeight:700}}>{error}</p>}
   {settings&&<>
    <fieldset disabled={!canWrite||busy} className="tg-settings-fields">
     <label className="tg-switch"><input role="switch" type="checkbox" checked={settings.enabled} onChange={e=>setSettings({...settings,enabled:e.target.checked})}/> Автоматическая рассылка</label>
@@ -78,9 +81,13 @@ export default function TelegramAdminSettings(){
     <label className="tg-template">Шаблон сообщения <textarea rows={4} maxLength={1000} value={settings.template} onChange={e=>setSettings({...settings,template:e.target.value})}/></label>
     <small>Подстановки: {"{матч}, {дедлайн}, {сайт}"}.</small>
     <div className="tg-message-preview">{renderTelegramTemplate(settings.template,"Команда А — Команда Б","02.12, 19:45")}</div>
-    <button type="button" disabled={busy||!canWrite} onClick={()=>void save()}>Сохранить настройки</button>
+    <div style={{gridColumn:"1/-1",display:"flex",alignItems:"center",flexWrap:"wrap",gap:12}}>
+     <button type="button" disabled={busy||!canWrite} onClick={()=>void save()}>Сохранить настройки</button>
+     {feedbackTarget==="save"&&(error||notice)&&<div role={error?"alert":"status"} style={{padding:"9px 12px",borderRadius:8,border:"1px solid "+(error?"#e7b6b3":"#b9daca"),background:error?"#fff1f0":"#eaf6ee",color:error?"#a12d28":"#176344",fontWeight:750,overflowWrap:"anywhere",maxWidth:"100%"}}>{error?"✕ ":"✓ "}{error||notice}</div>}
+    </div>
    </fieldset>
    <button type="button" disabled={busy||!canWrite||!transport||!bot} onClick={()=>void testGroup()}>Отправить тестовое сообщение в группу</button>
+   {feedbackTarget==="test"&&(error||notice)&&<p role={error?"alert":"status"} style={{color:error?"#a12d28":"#176344",fontWeight:750}}>{error||notice}</p>}
    <p><small>Используется сохранённый ID группы. Автоматическую рассылку включать не нужно. Транспорт должен быть доступен.</small></p>
    {!canWrite&&<p>Режим просмотра. Изменения отключены в окружении.</p>}
    <details><summary>Участники ({participants.length})</summary><ul>{participants.map(p=><li key={p.username}>{p.username}: {p.linked?"привязан":"не привязан"} · {p.subscribed?"подписан":"не подписан"}</li>)}</ul></details>
