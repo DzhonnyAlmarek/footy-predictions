@@ -24,11 +24,14 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
       ))
     ON CONFLICT(match_id,chat_id,window_key) DO NOTHING`;
 
+  if (!(previewMatchId !== null)) await sql`
+      UPDATE cutover_auth.telegram_group_reminder_outbox SET state='cancelled',last_error='delivery_unconfirmed_no_retry'
+      WHERE state='claimed' AND claimed_at<now()-interval '2 minutes'`;
   const jobs = await sql`
     WITH candidates AS (
       SELECT id FROM cutover_auth.telegram_group_reminder_outbox
       WHERE chat_id=${chatId}::bigint AND
-        (state='queued' OR (state='claimed' AND claimed_at<now()-interval '2 minutes'))
+        state='queued' AND attempts=0
       AND (${previewMatchId}::bigint IS NULL OR
           (match_id=${previewMatchId}::bigint AND window_key='24h' AND state='queued' AND attempts=0))
       AND (${previewMatchId !== null}::boolean OR window_key IN (SELECT value->>'key' FROM jsonb_array_elements(${JSON.stringify(windows)}::jsonb)))
@@ -49,6 +52,11 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
       JOIN footy_cutover.teams a ON a.id=m.away_team_id
       WHERE m.id=${job.match_id}::bigint AND m.status='scheduled'
         AND COALESCE(m.deadline_at,m.kickoff_at)>now()
+          AND (${previewMatchId !== null}::boolean OR EXISTS (
+            SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS w(key text,minutes integer)
+            WHERE w.key=${String(job.window_key)} AND COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes)
+              BETWEEN now()-interval '10 minutes' AND now()
+          ))
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches t WHERE t.match_id=m.id)
         AND (${previewMatchId !== null}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.group_enabled AND cfg.revision=${settings?.revision ?? '0'}::bigint AND cfg.group_chat_id=${chatId}))
         AND (NOT ${onlyMissing}::boolean OR EXISTS (
@@ -83,7 +91,7 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
       }
     } catch {
       await sql`UPDATE cutover_auth.telegram_group_reminder_outbox
-        SET state=CASE WHEN ${previewMatchId}::bigint IS NOT NULL OR attempts>=5 THEN 'cancelled' ELSE 'queued' END,last_error='delivery_failed'
+        SET state='cancelled',last_error='delivery_unconfirmed_no_retry'
         WHERE id=${job.id}::bigint AND state='claimed' AND attempts=${job.attempts}`;
       failed++;
       continue;
