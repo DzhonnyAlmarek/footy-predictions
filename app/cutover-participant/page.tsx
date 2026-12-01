@@ -58,9 +58,6 @@ export default function CutoverParticipantPage() {
   const [matchFilter, setMatchFilter] = useState<"upcoming" | "all">("upcoming");
   const [analyticsGraphMode, setAnalyticsGraphMode] = useState<"gap" | "points">("gap");
   const [savedMatchId, setSavedMatchId] = useState<string | null>(null);
-  const [telegramState,setTelegramState] = useState<{enabled:boolean;linked?:boolean;subscribed?:boolean}|null>(null);
-  const [telegramLink,setTelegramLink] = useState("");
-  const [telegramBusy,setTelegramBusy] = useState(false);
 
   const [username, setUsername] = useState("");
   const [participants, setParticipants] = useState<string[]>([]);
@@ -419,37 +416,6 @@ export default function CutoverParticipantPage() {
     finally { setBusy(false); }
   }
 
-
-  useEffect(() => {
-    if (!authenticated || mustChangePassword || activeTab !== "mine") return;
-    let cancelled=false;
-    void fetch("/api/cutover/telegram",{cache:"no-store"})
-      .then(async response => response.ok ? response.json() : {enabled:false})
-      .then(status => { if (!cancelled) setTelegramState(status); })
-      .catch(() => { if (!cancelled) setTelegramState({enabled:false}); });
-    return () => { cancelled=true; };
-  },[authenticated,mustChangePassword,activeTab]);
-
-  async function telegramAction(action: "link" | "disable") {
-    setTelegramBusy(true);
-    try {
-      const response=await fetch("/api/cutover/telegram",{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action})
-      });
-      if (!response.ok) throw new Error("telegram");
-      const data=await response.json();
-      if (action==="link") {
-        setTelegramLink(data.link || "");
-        setMessage("Ссылка с новым кодом действует 10 минут. Открой её и нажми Start в Telegram. Обычная команда /start без кода не привязывает аккаунт.");
-      } else {
-        setTelegramLink("");
-        setTelegramState(prev=>prev?{...prev,subscribed:false}:prev);
-        setMessage("Telegram-напоминания отключены.");
-      }
-    } catch {setMessage("Не удалось изменить настройку Telegram. Попробуй позже.");}
-    finally {setTelegramBusy(false);}
-  }
 
   async function savePrediction(m: Prediction) {
     const draft = drafts[m.match_id] ?? { home: String(m.home_pred ?? ""), away: String(m.away_pred ?? "") };
