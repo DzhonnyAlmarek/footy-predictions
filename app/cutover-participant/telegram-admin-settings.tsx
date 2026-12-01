@@ -2,7 +2,6 @@
 import {useEffect,useState} from "react";
 import {renderTelegramTemplate,validateTelegramSettings} from "@/lib/cutover-telegram-settings";
 import type {TelegramSettings} from "@/lib/cutover-telegram-settings";
-type Participant={username:string;linked:boolean;subscribed:boolean};
 type Audit={changed_at:string;actor:string;before_settings:TelegramSettings;after_settings:TelegramSettings};
 type Delivery={channel:string;match_id:string;window_key:string;state:string;attempts:number;sent_at:string|null;last_error:string|null};
 export default function TelegramAdminSettings(){
@@ -11,7 +10,6 @@ export default function TelegramAdminSettings(){
  const [minutes,setMinutes]=useState<number[]>([]);
  const [newHours,setNewHours]=useState(2);
  const [newMinutes,setNewMinutes]=useState(0);
- const [participants,setParticipants]=useState<Participant[]>([]);
  const [history,setHistory]=useState<Audit[]>([]);
  const [delivery,setDelivery]=useState<Delivery[]>([]);
  const [transport,setTransport]=useState(false);
@@ -30,8 +28,8 @@ export default function TelegramAdminSettings(){
    if(!r.ok)throw Error();
    const data=await r.json();const x=validateTelegramSettings(data.settings);
    if(!x)throw Error();
-   setSettings(x);setMinutes(x.reminder_minutes);
-   setParticipants(data.participants??[]);setHistory(data.history??[]);setDelivery(data.delivery??[]);
+   setSettings({...x,personal_enabled:false});setMinutes(x.reminder_minutes);
+   setHistory(data.history??[]);setDelivery(data.delivery??[]);
    setCanWrite(data.settings_writes_enabled===true);setTransport(data.transport_enabled===true);setTestEnabled(data.test_send_enabled===true);setTestHistory(data.test_delivery??[]);setBot(data.bot_configured===true);
   }catch{setError("Настройки недоступны. Проверьте конфигурацию и миграцию БД.");}
   finally{setBusy(false);}
@@ -74,7 +72,6 @@ export default function TelegramAdminSettings(){
    <fieldset disabled={!canWrite||busy} className="tg-settings-fields">
     <label className="tg-switch"><input role="switch" type="checkbox" checked={settings.enabled} onChange={e=>setSettings({...settings,enabled:e.target.checked})}/> Автоматическая рассылка</label>
     <label className="tg-switch"><input role="switch" type="checkbox" checked={settings.group_enabled} onChange={e=>setSettings({...settings,group_enabled:e.target.checked})}/> Группа клуба</label>
-    <label className="tg-switch"><input role="switch" type="checkbox" checked={settings.personal_enabled} onChange={e=>setSettings({...settings,personal_enabled:e.target.checked})}/> Личные сообщения (только подписавшимся)</label>
     <details className="tg-group"><summary>{settings.group_chat_id==="-5011165096"?"Клуб им. Мурашева А. Н.":"Настроенная группа Telegram"}</summary><label>ID группы <input value={settings.group_chat_id} onChange={e=>setSettings({...settings,group_chat_id:e.target.value})}/></label></details>
     <div className="tg-intervals"><h4>За сколько напоминать до дедлайна</h4>
     <div className="tg-chips">{minutes.map(n=><span key={n}>{duration(n)} <button type="button" aria-label={"Удалить "+duration(n)} disabled={minutes.length<=1} onClick={()=>setMinutes(minutes.filter(v=>v!==n))}>×</button></span>)}</div>
@@ -92,7 +89,6 @@ export default function TelegramAdminSettings(){
    {feedbackTarget==="test"&&(error||notice)&&<p role={error?"alert":"status"} style={{color:error?"#a12d28":"#176344",fontWeight:750}}>{error||notice}</p>}
    <p><small>Используется сохранённый ID группы. Автоматическую рассылку включать не нужно. Ручная отправка: {testEnabled?"разрешена":"выключена"}.</small></p>
    {!canWrite&&<p>Режим просмотра. Изменения отключены в окружении.</p>}
-   <details><summary>Участники ({participants.length})</summary><ul>{participants.map(p=><li key={p.username}>{p.username}: {p.linked?"привязан":"не привязан"} · {p.subscribed?"подписан":"не подписан"}</li>)}</ul></details>
    <details><summary>История настроек ({history.length})</summary>{history.map((h,i)=><div key={i}><strong>{stamp(h.changed_at)}</strong><p>Рассылка: {h.before_settings.enabled?"вкл.":"выкл."} → {h.after_settings.enabled?"вкл.":"выкл."}; интервалы: {h.after_settings.reminder_minutes.join(", ")}</p></div>)}</details>
    <details><summary>Тестовые отправки ({testHistory.length})</summary><ul>{testHistory.map(t=><li key={t.requested_at}>{stamp(t.requested_at)} — {t.state==="sent"?"Отправлено":t.state==="failed"?"Доставка не подтверждена":"Обрабатывается"}</li>)}</ul></details>
    <details><summary>Журнал доставки ({delivery.length})</summary><div style={{overflowX:"auto"}}><table className="table"><thead><tr><th>Канал</th><th>Матч</th><th>Интервал</th><th>Статус</th><th>Попытки</th><th>Отправлено (МСК)</th></tr></thead><tbody>{delivery.map((d,i)=><tr key={i}><td>{d.channel==="group"?"Группа":"Личное"}</td><td>{d.match_id}</td><td>{d.window_key}</td><td>{({queued:"В очереди",claimed:"Обрабатывается",sent:"Отправлено",cancelled:"Отменено",failed:"Ошибка"} as Record<string,string>)[d.state]??d.state}{d.last_error?" · Ошибка доставки":""}</td><td>{d.attempts}</td><td>{stamp(d.sent_at)}</td></tr>)}</tbody></table></div></details>
