@@ -6,6 +6,9 @@ import { validateTelegramSettings } from "@/lib/cutover-telegram-settings";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:CUTOVER_HEADERS});
+function settingsWritesEnabled(){
+ return process.env.ENABLE_CUTOVER_TELEGRAM_ADMIN_WRITES==="true";
+}
 async function actor(req:NextRequest) {
  if(!cutoverAuthEnabled()) return null;
  const identity=await authenticatedCutoverIdentity(req.cookies.get(CUTOVER_COOKIE)?.value);
@@ -22,12 +25,12 @@ export async function GET(req:NextRequest) {
    sql`SELECT channel,match_id,window_key,state,attempts,sent_at,last_error FROM (SELECT 'group' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_group_reminder_outbox UNION ALL SELECT 'personal' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_reminder_outbox) d ORDER BY created_at DESC LIMIT 100`
   ]);
   if(!settings[0])return reply({ok:false,error:"settings_unavailable"},503);
-  return reply({ok:true,settings:settings[0],participants,history,delivery,transport_enabled:process.env.ENABLE_CUTOVER_TELEGRAM==="true",bot_configured:!!process.env.CUTOVER_TELEGRAM_BOT_TOKEN});
+  return reply({ok:true,settings:settings[0],participants,history,delivery,settings_writes_enabled:settingsWritesEnabled(),transport_enabled:process.env.ENABLE_CUTOVER_TELEGRAM==="true",bot_configured:!!process.env.CUTOVER_TELEGRAM_BOT_TOKEN});
  }catch{return reply({ok:false,error:"unavailable"},503);}
 }
 export async function POST(req:NextRequest) {
  try {
-  if(process.env.ENABLE_CUTOVER_ADMIN_WRITES!=="true")return reply({ok:false},403);
+  if(!settingsWritesEnabled())return reply({ok:false},403);
   const origin=process.env.CUTOVER_AUTH_ORIGIN;
   const allowed=[origin,process.env.DEPLOY_TARGET==="yandex-neon-production-candidate"?"https://www.murashevclub.ru":null].filter(x=>typeof x==="string"&&x.startsWith("https://"));
   if(!origin?.startsWith("https://")||!allowed.includes(req.headers.get("origin")))return reply({ok:false},403);
@@ -72,6 +75,7 @@ export async function POST(req:NextRequest) {
   }
   const x=validateTelegramSettings(body);
   if(!x)return reply({ok:false,error:"invalid_settings"},400);
+  if(process.env.DEPLOY_TARGET==="yandex-neon-cutover-preview" && (x.enabled || x.group_chat_id!=="-5011165096"))return reply({ok:false,error:"preview_restricted"},400);
   const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
   const result=await sql`
    WITH old AS MATERIALIZED (SELECT * FROM cutover_auth.telegram_admin_settings WHERE singleton AND revision=${x.revision}::bigint FOR UPDATE),
