@@ -497,3 +497,35 @@ img.cutover-club-ball-photo::before,img.cutover-club-ball-photo::after{content:n
 .cutover-grand-prix .table tbody tr.cutover-grand-prix-me td{background:#e7f3ec}
 .cutover-grand-prix .table tbody tr.cutover-grand-prix-me td:first-child{font-weight:800;color:#12654f;box-shadow:inset 3px 0 0 #248266}
 .cutover-grand-prix-self-label{font-size:11px;font-weight:650;color:#397a68;white-space:nowrap}
+
+/* Scoped Telegram administration controls */
+.cutover-shell .telegram-admin{border:1px solid #d6e5df;border-radius:14px;padding:16px;margin:16px 0;background:#fff;min-width:0}
+.telegram-admin>summary{font-size:18px;font-weight:800;color:#204b44;cursor:pointer}
+.telegram-admin>p{margin:10px 0;color:#526b63;font-size:13px}
+.telegram-admin .tg-settings-fields{border:0;padding:0;margin:14px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.cutover-shell .telegram-admin .tg-switch{display:flex;align-items:center;gap:12px;border:1px solid #e0ebe5;border-radius:10px;padding:12px;min-height:44px;background:#f7faf8}
+.cutover-shell .telegram-admin .tg-switch input{appearance:none;display:inline-block;flex:0 0 42px;width:42px;height:24px;min-height:24px;padding:0;margin:0;border:1px solid #aebfb7;border-radius:20px;background:#d1dbd6;position:relative;cursor:pointer}
+.cutover-shell .telegram-admin .tg-switch input:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0002;transition:transform .15s}
+.cutover-shell .telegram-admin .tg-switch input:checked{background:#166b5a;border-color:#166b5a}
+.cutover-shell .telegram-admin .tg-switch input:checked:before{transform:translateX(18px)}
+.cutover-shell .telegram-admin .tg-switch input:disabled{opacity:.55;cursor:not-allowed}
+.telegram-admin .tg-group,.telegram-admin .tg-intervals,.telegram-admin .tg-template,.telegram-admin .tg-message-preview,.telegram-admin fieldset>small,.telegram-admin fieldset>button{grid-column:1/-1}
+.telegram-admin .tg-group{border:1px solid #e0ebe5;border-radius:10px;padding:12px}
+.telegram-admin .tg-group label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.telegram-admin summary{cursor:pointer}
+.telegram-admin .tg-intervals{border:1px solid #e0ebe5;border-radius:10px;padding:12px;background:#f7faf8}
+.telegram-admin h4{margin:0 0 10px;font-size:14px;color:#204b44}
+.telegram-admin .tg-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.telegram-admin .tg-chips span{display:inline-flex;align-items:center;gap:6px;border:1px solid #cce2d7;background:#e6f3eb;border-radius:20px;padding:4px 8px 4px 12px;font-size:13px;font-weight:750}
+.cutover-shell .telegram-admin .tg-chips button{border:0;background:transparent;color:#315149;padding:2px 6px;min-height:28px;font-size:18px}
+.telegram-admin .tg-add{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.telegram-admin .tg-add label{display:grid;gap:5px}
+.telegram-admin .tg-add input{width:85px}
+.telegram-admin .tg-template{display:grid;gap:8px}
+.cutover-shell .telegram-admin textarea{width:100%;min-height:110px;box-sizing:border-box;border:1px solid #ccdcd5;border-radius:10px;padding:12px;font:inherit;line-height:1.5;color:#173d34;background:#fff;resize:vertical}
+.telegram-admin .tg-message-preview{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #cce2d7;background:#f0f7f3;border-radius:10px;padding:12px;font-size:14px}
+.cutover-shell .telegram-admin button{font:inherit;border:1px solid #c8dcd1;color:#204b44;background:#fff;border-radius:8px;padding:9px 13px;min-height:38px;font-size:13px;font-weight:750}
+.cutover-shell .telegram-admin fieldset>button{background:#166b5a;color:#fff;border-color:#166b5a;justify-self:start}
+.telegram-admin>details{border-top:1px solid #e0ebe5;padding:12px 0}
+.telegram-admin>details>summary{font-size:14px;font-weight:750}
+@media(max-width:620px){.telegram-admin .tg-settings-fields{grid-template-columns:minmax(0,1fr)}.cutover-shell .telegram-admin{padding:12px}.telegram-admin .tg-add input{width:72px}}
