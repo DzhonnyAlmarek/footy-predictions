@@ -857,7 +857,7 @@ export default function CutoverParticipantPage() {
             <span>{adminWritesEnabled ? "Изменения разрешены" : "Режим просмотра"}</span>
           </div> : null;
         })()}
-        <TelegramAdminSettings canWrite={adminWritesEnabled} />
+        <TelegramAdminSettings />
         <PredictionControl />
         <AdminTourControl
           currentStageId={adminData.stages.find(stage=>stage.is_current)?.id ?? ""}
