@@ -6,7 +6,7 @@ import { authenticatedCutoverParticipant, cutoverAuthEnabled, CUTOVER_COOKIE, CU
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const reply = (body: object, status = 200) => NextResponse.json(body, { status, headers: CUTOVER_HEADERS });
-const enabled = () => cutoverAuthEnabled() && process.env.ENABLE_CUTOVER_TELEGRAM === "true";
+const enabled = () => false; // Club policy: group notifications only.
 async function identity(req: NextRequest) {
   return authenticatedCutoverParticipant(req.cookies.get(CUTOVER_COOKIE)?.value);
 }
