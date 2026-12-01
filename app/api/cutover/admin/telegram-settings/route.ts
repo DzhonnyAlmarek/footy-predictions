@@ -79,7 +79,7 @@ export async function POST(req:NextRequest) {
    return reply({ok:true});
   }
   const x=validateTelegramSettings(body);
-  if(!x)return reply({ok:false,error:"invalid_settings"},400);
+  if(!x||x.personal_enabled)return reply({ok:false,error:"invalid_settings"},400);
   if(process.env.DEPLOY_TARGET==="yandex-neon-cutover-preview" && (x.enabled || x.group_chat_id!=="-5011165096"))return reply({ok:false,error:"preview_restricted"},400);
   const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
   const result=await sql`
