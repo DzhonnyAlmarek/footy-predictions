@@ -15,6 +15,8 @@ export default function TelegramAdminSettings(){
  const [history,setHistory]=useState<Audit[]>([]);
  const [delivery,setDelivery]=useState<Delivery[]>([]);
  const [transport,setTransport]=useState(false);
+ const [testEnabled,setTestEnabled]=useState(false);
+ const [testHistory,setTestHistory]=useState<{requested_at:string;state:string;finished_at:string|null}[]>([]);
  const [bot,setBot]=useState(false);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState("");
@@ -30,7 +32,7 @@ export default function TelegramAdminSettings(){
    if(!x)throw Error();
    setSettings(x);setMinutes(x.reminder_minutes);
    setParticipants(data.participants??[]);setHistory(data.history??[]);setDelivery(data.delivery??[]);
-   setCanWrite(data.settings_writes_enabled===true);setTransport(data.transport_enabled===true);setBot(data.bot_configured===true);
+   setCanWrite(data.settings_writes_enabled===true);setTransport(data.transport_enabled===true);setTestEnabled(data.test_send_enabled===true);setTestHistory(data.test_delivery??[]);setBot(data.bot_configured===true);
   }catch{setError("Настройки недоступны. Проверьте конфигурацию и миграцию БД.");}
   finally{setBusy(false);}
  }
@@ -50,7 +52,7 @@ export default function TelegramAdminSettings(){
   }catch(e){setError(e instanceof TypeError?"Нет соединения с сервером. Проверь доступ к сайту и повтори сохранение.":"Не удалось сохранить настройки.");}finally{setBusy(false);}
  }
  async function testGroup(){
-  if(!settings||!canWrite||busy||!transport||!bot)return;
+  if(!settings||!canWrite||busy||!testEnabled||!bot)return;
   if(!window.confirm("Отправить одно тестовое сообщение в сохранённую группу "+settings.group_chat_id+"?"))return;
   setFeedbackTarget("test");setBusy(true);setError("");setNotice("");
   try{
@@ -86,12 +88,13 @@ export default function TelegramAdminSettings(){
      {feedbackTarget==="save"&&(error||notice)&&<div role={error?"alert":"status"} style={{padding:"9px 12px",borderRadius:8,border:"1px solid "+(error?"#e7b6b3":"#b9daca"),background:error?"#fff1f0":"#eaf6ee",color:error?"#a12d28":"#176344",fontWeight:750,overflowWrap:"anywhere",maxWidth:"100%"}}>{error?"✕ ":"✓ "}{error||notice}</div>}
     </div>
    </fieldset>
-   <button type="button" disabled={busy||!canWrite||!transport||!bot} onClick={()=>void testGroup()}>Отправить тестовое сообщение в группу</button>
+   <button type="button" disabled={busy||!canWrite||!testEnabled||!bot} onClick={()=>void testGroup()}>Отправить тестовое сообщение в группу</button>
    {feedbackTarget==="test"&&(error||notice)&&<p role={error?"alert":"status"} style={{color:error?"#a12d28":"#176344",fontWeight:750}}>{error||notice}</p>}
-   <p><small>Используется сохранённый ID группы. Автоматическую рассылку включать не нужно. Транспорт должен быть доступен.</small></p>
+   <p><small>Используется сохранённый ID группы. Автоматическую рассылку включать не нужно. Ручная отправка: {testEnabled?"разрешена":"выключена"}.</small></p>
    {!canWrite&&<p>Режим просмотра. Изменения отключены в окружении.</p>}
    <details><summary>Участники ({participants.length})</summary><ul>{participants.map(p=><li key={p.username}>{p.username}: {p.linked?"привязан":"не привязан"} · {p.subscribed?"подписан":"не подписан"}</li>)}</ul></details>
    <details><summary>История настроек ({history.length})</summary>{history.map((h,i)=><div key={i}><strong>{stamp(h.changed_at)}</strong><p>Рассылка: {h.before_settings.enabled?"вкл.":"выкл."} → {h.after_settings.enabled?"вкл.":"выкл."}; интервалы: {h.after_settings.reminder_minutes.join(", ")}</p></div>)}</details>
+   <details><summary>Тестовые отправки ({testHistory.length})</summary><ul>{testHistory.map(t=><li key={t.requested_at}>{stamp(t.requested_at)} — {t.state==="sent"?"Отправлено":t.state==="failed"?"Доставка не подтверждена":"Обрабатывается"}</li>)}</ul></details>
    <details><summary>Журнал доставки ({delivery.length})</summary><div style={{overflowX:"auto"}}><table className="table"><thead><tr><th>Канал</th><th>Матч</th><th>Интервал</th><th>Статус</th><th>Попытки</th><th>Отправлено (МСК)</th></tr></thead><tbody>{delivery.map((d,i)=><tr key={i}><td>{d.channel==="group"?"Группа":"Личное"}</td><td>{d.match_id}</td><td>{d.window_key}</td><td>{({queued:"В очереди",claimed:"Обрабатывается",sent:"Отправлено",cancelled:"Отменено",failed:"Ошибка"} as Record<string,string>)[d.state]??d.state}{d.last_error?" · Ошибка доставки":""}</td><td>{d.attempts}</td><td>{stamp(d.sent_at)}</td></tr>)}</tbody></table></div></details>
   </>}
  </details>;
