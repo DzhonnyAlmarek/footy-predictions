@@ -23,7 +23,7 @@ jobs:
     environment: yandex-test
     timeout-minutes: 30
     env:
-      PINNED_SOURCE_SHA: 9740ed5ea967dcdcdf9e3b532c4d54cfb6075641
+      PINNED_SOURCE_SHA: 9186f0e62a2bb527dc6185735732070e0d4d4f25
       SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
       PREVIEW_IMAGE: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview
     steps:
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$PREVIEW_IMAGE" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview'
-          test "$PINNED_SOURCE_SHA" = '9740ed5ea967dcdcdf9e3b532c4d54cfb6075641'
+          test "$PINNED_SOURCE_SHA" = '9186f0e62a2bb527dc6185735732070e0d4d4f25'
           echo "Build source pinned to commit $PINNED_SOURCE_SHA"
           echo "Target: isolated preview Container Registry image only"
       - name: Checkout pinned and reviewed feature commit
