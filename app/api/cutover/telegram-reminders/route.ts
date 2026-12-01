@@ -65,8 +65,8 @@ export async function POST(req: NextRequest) {
       settings = validateTelegramSettings(rows[0]);
       if (!settings) return NextResponse.json({error:"settings_unavailable"},{status:503,headers});
       if (!settings.enabled) return NextResponse.json({ok:true,paused:true,claimed:0,sent:0,failed:0,cancelled:0},{headers});
-      if (settings.group_enabled) groupResult = await runTelegramGroupReminders(sql,settings.group_chat_id,botToken,null,settings,settings.personal_enabled?3:6);
-      if (!settings.personal_enabled) return NextResponse.json(groupResult,{headers});
+      if (settings.group_enabled) groupResult = await runTelegramGroupReminders(sql,settings.group_chat_id,botToken,null,settings,6);
+      return NextResponse.json(groupResult,{headers});
     }
     const windows = (settings?.reminder_minutes ?? [1440,180,30]).map(minutes=>({key:reminderWindowKey(minutes),minutes}));
     const onlyMissing = settings?.only_missing ?? true;
