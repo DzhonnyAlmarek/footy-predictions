@@ -1420,7 +1420,8 @@ export default function CutoverParticipantPage() {
             for(const row of t.rows) if(!unique.has(row.match_id)) unique.set(row.match_id,row);
             return <div className="cutover-current-tour" key={t.id}>
               <h3>{t.name}</h3>
-              <div className="tableWrap"><table className="table currentTable">
+              <div className="tableWrap" style={{overflowX:"auto"}}><table className="table currentTable" style={{tableLayout:"fixed",width:"100%",minWidth:760}}>
+                <colgroup><col style={{width:48}}/><col/><col style={{width:110}}/><col style={{width:260}}/><col style={{width:76}}/></colgroup>
                 <thead><tr><th>№</th><th>Матч</th><th>Результат</th><th>Мой прогноз</th><th>Очки</th></tr></thead>
                 <tbody>{[...unique.values()].map((match,index)=>{
                   const p=currentTable.rows.find(row=>row.match_id===match.match_id&&currentTable.users.some(u=>u.id===row.user_id&&u.username===sessionUsername));
