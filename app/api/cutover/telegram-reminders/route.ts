@@ -108,12 +108,15 @@ export async function POST(req: NextRequest) {
       ORDER BY COALESCE(m.deadline_at,m.kickoff_at), m.id, pref.user_id, reminder_window.key
       LIMIT ${preview ? 1 : null}::integer
       ON CONFLICT(match_id,user_id,window_key) DO NOTHING`;
+    if (!(preview)) await sql`
+      UPDATE cutover_auth.telegram_reminder_outbox SET state='cancelled',last_error='delivery_unconfirmed_no_retry'
+      WHERE state='claimed' AND claimed_at<now()-interval '2 minutes'`;
     // Keep a single HTTP invocation below the 60s bound: at most 6 jobs * 7s Telegram timeout.
     // A worker acquires each message once (with a lease for crashed workers).
     const claimed = await sql`
       WITH candidates AS (
         SELECT o.id FROM cutover_auth.telegram_reminder_outbox o
-        WHERE (o.state='queued' OR (o.state='claimed' AND o.claimed_at<now()-interval '2 minutes'))
+        WHERE o.state='queued' AND o.attempts=0
           AND (${testRecipient}::uuid IS NULL OR o.user_id=${testRecipient}::uuid)
           AND (${timerMatch}::bigint IS NULL OR o.match_id=${timerMatch}::bigint)
         AND (${preview}::boolean OR o.window_key IN (SELECT value->>'key' FROM jsonb_array_elements(${JSON.stringify(windows)}::jsonb)))
@@ -141,12 +144,17 @@ export async function POST(req: NextRequest) {
         JOIN footy_cutover.teams a ON a.id=m.away_team_id
         WHERE m.id=${matchId}::bigint AND m.status='scheduled'
           AND COALESCE(m.deadline_at,m.kickoff_at)>now()
+          AND (${preview}::boolean OR EXISTS (
+            SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS w(key text,minutes integer)
+            WHERE w.key=${String(job.window_key)} AND COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes)
+              BETWEEN now()-interval '10 minutes' AND now()
+          ))
           AND (${preview}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.personal_enabled AND cfg.revision=${settings?.revision ?? '0'}::bigint))
           AND (NOT ${onlyMissing}::boolean OR NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=${userId}::uuid))
           AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
         LIMIT 1`;
       if (!current[0]) {
-        await sql`UPDATE cutover_auth.telegram_reminder_outbox SET state='cancelled' WHERE id=${id}::bigint AND state='claimed'`;
+        await sql`UPDATE cutover_auth.telegram_reminder_outbox SET state='cancelled' WHERE id=${id}::bigint AND state='claimed' AND attempts=${job.attempts}`;
         cancelled++;continue;
       }
       const m=current[0];
@@ -165,11 +173,11 @@ export async function POST(req: NextRequest) {
           if (!res.ok || (await res.json())?.ok !== true) throw new Error("telegram_send_failed");
         }
         await sql`UPDATE cutover_auth.telegram_reminder_outbox SET state='sent',sent_at=now(),last_error=NULL
-          WHERE id=${id}::bigint AND state='claimed'`;sent++;
+          WHERE id=${id}::bigint AND state='claimed' AND attempts=${job.attempts}`;sent++;
       } catch {
         await sql`UPDATE cutover_auth.telegram_reminder_outbox
-          SET state=CASE WHEN attempts>=5 THEN 'cancelled' ELSE 'queued' END,last_error='delivery_failed'
-          WHERE id=${id}::bigint AND state='claimed'`;failed++;
+          SET state='cancelled',last_error='delivery_unconfirmed_no_retry'
+          WHERE id=${id}::bigint AND state='claimed' AND attempts=${job.attempts}`;failed++;
       }
     }
     if (timerMatch) console.info("preview_telegram_timer", { claimed: claimed.length, sent, failed, cancelled });
