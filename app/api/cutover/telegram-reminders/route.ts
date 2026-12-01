@@ -1,5 +1,4 @@
 import { validateTelegramSettings, reminderWindowKey, renderTelegramTemplate } from "@/lib/cutover-telegram-settings";
-import type { TelegramSettings } from "@/lib/cutover-telegram-settings";
 import { runTelegramGroupReminders } from "@/lib/cutover-telegram-group-reminders";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { sendTelegramViaAlternateIp, useTelegramAlternateIp } from "@/lib/cutover-telegram-transport";
@@ -58,18 +57,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({error:"invalid_group_preview_target"},{status:400,headers});
       return NextResponse.json(await runTelegramGroupReminders(sql, groupChatId, botToken, matchId), {headers});
     }
-    let settings: TelegramSettings | null = null;
+    
     let groupResult = {ok:true,claimed:0,sent:0,failed:0,cancelled:0};
     if (!preview) {
       const rows = await sql`SELECT enabled,group_enabled,personal_enabled,group_chat_id,reminder_minutes,only_missing,template,revision::text FROM cutover_auth.telegram_admin_settings WHERE singleton`;
-      settings = validateTelegramSettings(rows[0]);
+      const settings = validateTelegramSettings(rows[0]);
       if (!settings) return NextResponse.json({error:"settings_unavailable"},{status:503,headers});
       if (!settings.enabled) return NextResponse.json({ok:true,paused:true,claimed:0,sent:0,failed:0,cancelled:0},{headers});
       if (settings.group_enabled) groupResult = await runTelegramGroupReminders(sql,settings.group_chat_id,botToken,null,settings,6);
       return NextResponse.json(groupResult,{headers});
     }
-    const windows = (settings?.reminder_minutes ?? [1440,180,30]).map(minutes=>({key:reminderWindowKey(minutes),minutes}));
-    const onlyMissing = settings?.only_missing ?? true;
+    const windows = [1440,180,30].map(minutes=>({key:reminderWindowKey(minutes),minutes}));
+    const onlyMissing = true;
     const recipients = preview ? await sql`
       SELECT p.id::text AS id FROM footy_cutover.profiles p
       JOIN cutover_auth.telegram_preferences pref ON pref.user_id=p.id
@@ -120,7 +119,7 @@ export async function POST(req: NextRequest) {
           AND (${testRecipient}::uuid IS NULL OR o.user_id=${testRecipient}::uuid)
           AND (${timerMatch}::bigint IS NULL OR o.match_id=${timerMatch}::bigint)
         AND (${preview}::boolean OR o.window_key IN (SELECT value->>'key' FROM jsonb_array_elements(${JSON.stringify(windows)}::jsonb)))
-        ORDER BY o.created_at,o.id LIMIT ${preview ? 1 : settings?.group_enabled ? 3 : 6}
+        ORDER BY o.created_at,o.id LIMIT ${preview ? 1 : 6}
         FOR UPDATE SKIP LOCKED
       )
       UPDATE cutover_auth.telegram_reminder_outbox o
@@ -149,7 +148,7 @@ export async function POST(req: NextRequest) {
             WHERE w.key=${String(job.window_key)} AND COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes)
               BETWEEN now()-interval '10 minutes' AND now()
           ))
-          AND (${preview}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.personal_enabled AND cfg.revision=${settings?.revision ?? '0'}::bigint))
+          AND (${preview}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.personal_enabled AND cfg.revision=${'0'}::bigint))
           AND (NOT ${onlyMissing}::boolean OR NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id AND p.user_id=${userId}::uuid))
           AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
         LIMIT 1`;
@@ -159,7 +158,7 @@ export async function POST(req: NextRequest) {
       }
       const m=current[0];
       const deadline=new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}).format(new Date(String(m.deadline)));
-      const message=renderTelegramTemplate(settings?.template ?? "⚽ Напоминание клуба. Матч «{матч}». Дедлайн: {дедлайн} МСК. {сайт}", `${m.home_team} — ${m.away_team}`, deadline);
+      const message=renderTelegramTemplate("⚽ Напоминание клуба. Матч «{матч}». Дедлайн: {дедлайн} МСК. {сайт}", `${m.home_team} — ${m.away_team}`, deadline);
       try {
         const path = `/bot${botToken}/sendMessage`;
         const body = JSON.stringify({chat_id:m.chat_id,text:preview ? `Тестовое напоминание клуба. Матч «${m.home_team} — ${m.away_team}». Дедлайн: ${deadline} МСК. Действий не требуется.` : message,disable_web_page_preview:true});
