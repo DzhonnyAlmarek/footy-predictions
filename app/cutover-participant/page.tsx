@@ -1420,17 +1420,6 @@ export default function CutoverParticipantPage() {
       </section>}
       {activeTab === "mine" && !isAdmin && <section className="cutover-content cutover-my-predictions">
         <div className="cutover-section-heading"><div><span>ТЕКУЩИЙ ЭТАП — {currentTable?.stage?.name ?? "Загрузка…"}</span><h2>Мои прогнозы</h2></div><p>Матчи и твои прогнозы по турам текущего этапа</p></div>
-        {telegramState?.enabled && <div style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
-          <strong>Telegram-напоминания</strong>
-          <p style={{margin:"6px 0"}}>{telegramState.subscribed ? "Подключены: уведомления за сутки, 3 часа и 30 минут до дедлайна." : "Не подключены. Уведомления отправляются только с твоего согласия."}</p>
-          {telegramState.subscribed
-            ? <><button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("disable")}>Отключить</button>{" "}
-                <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Переподключить Telegram</button></>
-            : <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Подключить Telegram</button>}
-          {telegramLink && <p><a href={telegramLink} target="_blank" rel="noopener noreferrer">Открыть Telegram-бота с новым кодом</a> (ссылка действует 10 минут; нажми Start в Telegram)</p>}
-          <button type="button" disabled={telegramBusy} onClick={()=>void fetch("/api/cutover/telegram",{cache:"no-store"}).then(r=>r.json()).then(setTelegramState).catch(()=>setMessage("Не удалось проверить Telegram."))} style={{marginLeft:8}}>Проверить подключение</button>
-        </div>}
-
         <div role="status" aria-live="polite" style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
           <strong>Контроль прогнозов:</strong> сохранено {currentCoverage.length - missingCoverage.length} из {currentCoverage.length}.
           {missingCoverage.length > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Не заполнено: {missingCoverage.length}.</span>}
