@@ -9,6 +9,10 @@ const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:CUT
 function settingsWritesEnabled(){
  return process.env.ENABLE_CUTOVER_TELEGRAM_ADMIN_WRITES==="true";
 }
+function testSendEnabled(){
+ return process.env.ENABLE_CUTOVER_TELEGRAM==="true" ||
+  (process.env.DEPLOY_TARGET==="yandex-neon-cutover-preview" && process.env.ENABLE_CUTOVER_TELEGRAM_ADMIN_TEST==="true");
+}
 async function actor(req:NextRequest) {
  if(!cutoverAuthEnabled()) return null;
  const identity=await authenticatedCutoverIdentity(req.cookies.get(CUTOVER_COOKIE)?.value);
@@ -18,14 +22,15 @@ export async function GET(req:NextRequest) {
  try {
   if(!await actor(req))return reply({ok:false},403);
   const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
-  const [settings,participants,history,delivery]=await Promise.all([
+  const [settings,participants,history,delivery,testDelivery]=await Promise.all([
    sql`SELECT enabled,group_enabled,personal_enabled,group_chat_id,reminder_minutes,only_missing,template,revision::text,updated_at FROM cutover_auth.telegram_admin_settings WHERE singleton`,
    sql`SELECT p.username,(pref.chat_id IS NOT NULL) AS linked,COALESCE(pref.enabled,false) AS subscribed FROM footy_cutover.profiles p LEFT JOIN cutover_auth.telegram_preferences pref ON pref.user_id=p.id WHERE p.role='user' ORDER BY p.username`,
    sql`SELECT changed_at,actor::text,before_settings,after_settings FROM cutover_auth.telegram_admin_settings_audit ORDER BY id DESC LIMIT 20`,
-   sql`SELECT channel,match_id,window_key,state,attempts,sent_at,last_error FROM (SELECT 'group' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_group_reminder_outbox UNION ALL SELECT 'personal' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_reminder_outbox) d ORDER BY created_at DESC LIMIT 100`
+   sql`SELECT channel,match_id,window_key,state,attempts,sent_at,last_error FROM (SELECT 'group' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_group_reminder_outbox UNION ALL SELECT 'personal' AS channel,match_id::text,window_key,state,attempts,sent_at,last_error,created_at FROM cutover_auth.telegram_reminder_outbox) d ORDER BY created_at DESC LIMIT 100`,
+   sql`SELECT requested_at,state,finished_at FROM cutover_auth.telegram_admin_test_send ORDER BY minute_bucket DESC LIMIT 20`
   ]);
   if(!settings[0])return reply({ok:false,error:"settings_unavailable"},503);
-  return reply({ok:true,settings:settings[0],participants,history,delivery,settings_writes_enabled:settingsWritesEnabled(),transport_enabled:process.env.ENABLE_CUTOVER_TELEGRAM==="true",bot_configured:!!process.env.CUTOVER_TELEGRAM_BOT_TOKEN});
+  return reply({ok:true,settings:settings[0],participants,history,delivery,test_delivery:testDelivery,test_send_enabled:testSendEnabled(),settings_writes_enabled:settingsWritesEnabled(),transport_enabled:process.env.ENABLE_CUTOVER_TELEGRAM==="true",bot_configured:!!process.env.CUTOVER_TELEGRAM_BOT_TOKEN});
  }catch{return reply({ok:false,error:"unavailable"},503);}
 }
 export async function POST(req:NextRequest) {
@@ -47,7 +52,7 @@ export async function POST(req:NextRequest) {
    const preview=process.env.DEPLOY_TARGET==="yandex-neon-cutover-preview";
    if(preview&&input.chat_id!=="-5011165096")return reply({ok:false,error:"invalid_preview_target"},403);
    const token=process.env.CUTOVER_TELEGRAM_BOT_TOKEN;
-   if(process.env.ENABLE_CUTOVER_TELEGRAM!=="true"||!token)return reply({ok:false,error:"transport_disabled"},503);
+   if(!testSendEnabled()||!token)return reply({ok:false,error:"transport_disabled"},503);
    const sql=neon(process.env.CUTOVER_AUTH_DATABASE_URL!);
    const claimed=await sql`
     INSERT INTO cutover_auth.telegram_admin_test_send(minute_bucket,actor,chat_id)
