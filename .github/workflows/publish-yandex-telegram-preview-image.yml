@@ -23,7 +23,7 @@ jobs:
     environment: yandex-test
     timeout-minutes: 30
     env:
-      PINNED_SOURCE_SHA: e801510af3ad9a05b35b94f2b3d4793c8f19fb33
+      PINNED_SOURCE_SHA: dc16ab247661da791342a0824f0630ce1f4632c3
       SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
       CANDIDATE_IMAGE: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-candidate
     steps:
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$CANDIDATE_IMAGE" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-candidate'
-          test "$PINNED_SOURCE_SHA" = 'e801510af3ad9a05b35b94f2b3d4793c8f19fb33'
+          test "$PINNED_SOURCE_SHA" = 'dc16ab247661da791342a0824f0630ce1f4632c3'
           echo "Build source pinned to commit $PINNED_SOURCE_SHA"
           echo "Target: production candidate Registry image only; no deploy"
       - name: Checkout pinned and reviewed feature commit
