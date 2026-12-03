@@ -97,6 +97,7 @@ export async function middleware(req: NextRequest) {
     "/api/cutover/telegram-reminders",
     "/api/cutover/telegram-diagnostics",
     "/api/cutover/admin/prediction-control",
+    "/api/cutover/admin/telegram-settings",
   ]);
   const isCutoverCandidate = process.env.DEPLOY_TARGET === "yandex-neon-production-candidate" &&
     process.env.ENABLE_CUTOVER_PRODUCTION_CANDIDATE === "true";
@@ -104,7 +105,7 @@ export async function middleware(req: NextRequest) {
   if (predictionControlRoutes.has(pathname) &&
       (isCutoverCandidate || isCutoverPreview) &&
       process.env.ENABLE_CUTOVER_PREVIEW === "true" &&
-      (pathname === "/api/cutover/admin/prediction-control" ||
+      ((pathname === "/api/cutover/admin/prediction-control" || pathname === "/api/cutover/admin/telegram-settings") ||
         process.env.ENABLE_CUTOVER_TELEGRAM === "true")) {
     return NextResponse.next();
   }

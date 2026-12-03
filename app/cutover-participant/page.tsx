@@ -7,6 +7,7 @@ import PointsPopover from "@/app/_components/points-popover";
 import AnalyticsInsights from "./analytics-insights";
 import AdminTourControl from "./admin-tour-control";
 import PredictionControl from "./prediction-control";
+import TelegramAdminSettings from "./telegram-admin-settings";
 
 type Prediction = {
   match_id: string; kickoff_at: string | null; home_team: string | null; competition_label?: string | null;
@@ -57,9 +58,6 @@ export default function CutoverParticipantPage() {
   const [matchFilter, setMatchFilter] = useState<"upcoming" | "all">("upcoming");
   const [analyticsGraphMode, setAnalyticsGraphMode] = useState<"gap" | "points">("gap");
   const [savedMatchId, setSavedMatchId] = useState<string | null>(null);
-  const [telegramState,setTelegramState] = useState<{enabled:boolean;linked?:boolean;subscribed?:boolean}|null>(null);
-  const [telegramLink,setTelegramLink] = useState("");
-  const [telegramBusy,setTelegramBusy] = useState(false);
 
   const [username, setUsername] = useState("");
   const [participants, setParticipants] = useState<string[]>([]);
@@ -217,9 +215,23 @@ export default function CutoverParticipantPage() {
   const [resultDrafts, setResultDrafts] = useState<Record<string, { home_score: string; away_score: string; home_penalty_goals: string; away_penalty_goals: string }>>({});
   const [rescheduleForm, setRescheduleForm] = useState({ match_id: "", kickoff_at: "" });
   const [teamsEditForm, setTeamsEditForm] = useState({ match_id: "", home_team_id: "", away_team_id: "" });
+  const [predictionView,setPredictionView] = useState<"missing"|"upcoming"|"tours">("missing");
   const [drafts, setDrafts] = useState<Record<string, { home: string; away: string }>>({});
   const currentCoverage = schedule.filter(m => currentTable?.rows.some(row => String(row.match_id) === String(m.match_id)));
   const missingCoverage = currentCoverage.filter(m => m.home_pred == null || m.away_pred == null);
+  const upcomingCoverage = [...currentCoverage].filter(m=>m.predictions_open === true)
+    .sort((a,b)=>{
+      const time=(m:Prediction)=>Date.parse(m.kickoff_at ?? (m.pending_kickoff_date ? m.pending_kickoff_date+"T23:59:59+03:00" : "")) || Number.MAX_SAFE_INTEGER;
+      return time(a)-time(b)||Number(a.match_id)-Number(b.match_id);
+    });
+  const upcomingMissing = upcomingCoverage.filter(m=>m.home_pred == null || m.away_pred == null);
+  const closedMissing = missingCoverage.filter(m=>m.predictions_open !== true);
+  const predictionDateGroups = new Map<string,{name:string;ids:string[]}>();
+  for(const m of predictionView==="missing"?upcomingMissing:upcomingCoverage){
+    const date=m.kickoff_at && Number.isFinite(Date.parse(m.kickoff_at)) ? new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"numeric",month:"long",year:"numeric",weekday:"long"}).format(new Date(m.kickoff_at)) : m.pending_kickoff_date ? pendingKickoffLabel(m.pending_kickoff_date) : "Дата уточняется";
+    if(!predictionDateGroups.has(date)) predictionDateGroups.set(date,{name:date,ids:[]});
+    predictionDateGroups.get(date)!.ids.push(String(m.match_id));
+  }
   const unsavedDrafts = Object.entries(drafts).filter(([id, draft]) => {
     const row = schedule.find(m => String(m.match_id) === id);
     return row && (draft.home !== String(row.home_pred ?? "") || draft.away !== String(row.away_pred ?? ""));
@@ -418,37 +430,6 @@ export default function CutoverParticipantPage() {
     finally { setBusy(false); }
   }
 
-
-  useEffect(() => {
-    if (!authenticated || mustChangePassword || activeTab !== "mine") return;
-    let cancelled=false;
-    void fetch("/api/cutover/telegram",{cache:"no-store"})
-      .then(async response => response.ok ? response.json() : {enabled:false})
-      .then(status => { if (!cancelled) setTelegramState(status); })
-      .catch(() => { if (!cancelled) setTelegramState({enabled:false}); });
-    return () => { cancelled=true; };
-  },[authenticated,mustChangePassword,activeTab]);
-
-  async function telegramAction(action: "link" | "disable") {
-    setTelegramBusy(true);
-    try {
-      const response=await fetch("/api/cutover/telegram",{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action})
-      });
-      if (!response.ok) throw new Error("telegram");
-      const data=await response.json();
-      if (action==="link") {
-        setTelegramLink(data.link || "");
-        setMessage("Ссылка с новым кодом действует 10 минут. Открой её и нажми Start в Telegram. Обычная команда /start без кода не привязывает аккаунт.");
-      } else {
-        setTelegramLink("");
-        setTelegramState(prev=>prev?{...prev,subscribed:false}:prev);
-        setMessage("Telegram-напоминания отключены.");
-      }
-    } catch {setMessage("Не удалось изменить настройку Telegram. Попробуй позже.");}
-    finally {setTelegramBusy(false);}
-  }
 
   async function savePrediction(m: Prediction) {
     const draft = drafts[m.match_id] ?? { home: String(m.home_pred ?? ""), away: String(m.away_pred ?? "") };
@@ -856,6 +837,7 @@ export default function CutoverParticipantPage() {
             <span>{adminWritesEnabled ? "Изменения разрешены" : "Режим просмотра"}</span>
           </div> : null;
         })()}
+        <TelegramAdminSettings />
         <PredictionControl />
         <AdminTourControl
           currentStageId={adminData.stages.find(stage=>stage.is_current)?.id ?? ""}
@@ -1417,31 +1399,29 @@ export default function CutoverParticipantPage() {
         </>}
       </section>}
       {activeTab === "mine" && !isAdmin && <section className="cutover-content cutover-my-predictions">
-        <div className="cutover-section-heading"><div><span>ТЕКУЩИЙ ЭТАП — {currentTable?.stage?.name ?? "Загрузка…"}</span><h2>Мои прогнозы</h2></div><p>Матчи и твои прогнозы по турам текущего этапа</p></div>
-        {telegramState?.enabled && <div style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
-          <strong>Telegram-напоминания</strong>
-          <p style={{margin:"6px 0"}}>{telegramState.subscribed ? "Подключены: уведомления за сутки, 3 часа и 30 минут до дедлайна." : "Не подключены. Уведомления отправляются только с твоего согласия."}</p>
-          {telegramState.subscribed
-            ? <><button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("disable")}>Отключить</button>{" "}
-                <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Переподключить Telegram</button></>
-            : <button type="button" disabled={telegramBusy} onClick={()=>void telegramAction("link")}>Подключить Telegram</button>}
-          {telegramLink && <p><a href={telegramLink} target="_blank" rel="noopener noreferrer">Открыть Telegram-бота с новым кодом</a> (ссылка действует 10 минут; нажми Start в Telegram)</p>}
-          <button type="button" disabled={telegramBusy} onClick={()=>void fetch("/api/cutover/telegram",{cache:"no-store"}).then(r=>r.json()).then(setTelegramState).catch(()=>setMessage("Не удалось проверить Telegram."))} style={{marginLeft:8}}>Проверить подключение</button>
-        </div>}
-
+        <div className="cutover-section-heading"><div><span>ТЕКУЩИЙ ЭТАП — {currentTable?.stage?.name ?? "Загрузка…"}</span><h2>Мои прогнозы</h2></div><p>Ближайшие матчи и прогнозы текущего этапа</p></div>
         <div role="status" aria-live="polite" style={{padding:"10px 12px",marginBottom:12,border:"1px solid #b7c8ba",borderRadius:8}}>
           <strong>Контроль прогнозов:</strong> сохранено {currentCoverage.length - missingCoverage.length} из {currentCoverage.length}.
-          {missingCoverage.length > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Не заполнено: {missingCoverage.length}.</span>}
+          {upcomingMissing.length > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Можно заполнить: {upcomingMissing.length}.</span>}
+          {closedMissing.length > 0 && <span> Не заполнено, приём закрыт: {closedMissing.length}.</span>}
           {unsavedDrafts > 0 && <span style={{color:"#a12d28",fontWeight:700}}> Изменено, но не сохранено: {unsavedDrafts}.</span>}
-          <div style={{fontSize:12,marginTop:4}}>Считаются только подтверждённые записи сервера. Не заполненные матчи после дедлайна также учитываются.</div>
+          <div style={{fontSize:12,marginTop:4}}>Считаются только подтверждённые записи сервера. В ближайших матчах — только открытые для прогнозирования.</div>
         </div>
+        <div role="group" aria-label="Режим просмотра прогнозов" style={{display:"flex",flexWrap:"wrap",gap:8,margin:"12px 0"}}>
+          {([["missing","Без прогноза ("+upcomingMissing.length+")"],["upcoming","Все ближайшие ("+upcomingCoverage.length+")"],["tours","По турам"]] as const).map(([mode,label])=><button type="button" key={mode} aria-pressed={predictionView===mode} onClick={()=>setPredictionView(mode)} style={{padding:"9px 13px",borderRadius:8,border:"1px solid #80968a",background:predictionView===mode?"#176344":"transparent",color:predictionView===mode?"#fff":"inherit",fontWeight:predictionView===mode?700:500}}>{label}</button>)}
+        </div>
+        {predictionView==="missing"&&savedMatchId&&<p role="status" style={{color:"#176344",fontWeight:700}}>✓ Прогноз подтверждён сервером. Сохранённые прогнозы доступны в разделе «Все ближайшие».</p>}
         {!currentTable?.stage ? <p>Загружаем матчи текущего этапа…</p> :
-          [...currentTable.tours].sort((a,b)=>Number(a.tour_no)-Number(b.tour_no)).map(t=>{
+          predictionView!=="tours"&&predictionDateGroups.size===0 ? <p>{predictionView==="missing"?"Нет открытых матчей без прогноза.":"Сейчас нет открытых для прогнозирования матчей."}</p> :
+          (predictionView==="tours"
+            ? [...currentTable.tours].sort((a,b)=>Number(a.tour_no)-Number(b.tour_no)).map(t=>({id:String(t.id),name:t.name,rows:currentTable.rows.filter(row=>row.tour_id===t.id)}))
+            : [...predictionDateGroups.values()].map(g=>({id:g.name,name:g.name,rows:g.ids.flatMap(id=>currentTable.rows.filter(row=>String(row.match_id)===id))}))).map(t=>{
             const unique=new Map<string,(typeof currentTable.rows)[number]>();
-            for(const row of currentTable.rows.filter(row=>row.tour_id===t.id)) if(!unique.has(row.match_id)) unique.set(row.match_id,row);
+            for(const row of t.rows) if(!unique.has(row.match_id)) unique.set(row.match_id,row);
             return <div className="cutover-current-tour" key={t.id}>
               <h3>{t.name}</h3>
-              <div className="tableWrap"><table className="table currentTable">
+              <div className="tableWrap" style={{overflowX:"auto"}}><table className="table currentTable" style={{tableLayout:"fixed",width:"100%",minWidth:760}}>
+                <colgroup><col style={{width:48}}/><col/><col style={{width:110}}/><col style={{width:260}}/><col style={{width:76}}/></colgroup>
                 <thead><tr><th>№</th><th>Матч</th><th>Результат</th><th>Мой прогноз</th><th>Очки</th></tr></thead>
                 <tbody>{[...unique.values()].map((match,index)=>{
                   const p=currentTable.rows.find(row=>row.match_id===match.match_id&&currentTable.users.some(u=>u.id===row.user_id&&u.username===sessionUsername));
