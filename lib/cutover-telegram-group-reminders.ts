@@ -45,7 +45,12 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
   let sent = 0, failed = 0, cancelled = 0;
   for (const job of jobs) {
     const matches = await sql`
-      SELECT h.name AS home,a.name AS away,COALESCE(m.deadline_at,m.kickoff_at) AS deadline
+      SELECT h.name AS home,a.name AS away,COALESCE(m.deadline_at,m.kickoff_at) AS deadline, ARRAY(
+        SELECT p.username FROM footy_cutover.profiles p
+        WHERE p.role='user' AND NOT EXISTS (
+          SELECT 1 FROM footy_cutover.predictions pr WHERE pr.match_id=m.id AND pr.user_id=p.id
+        ) ORDER BY p.username
+      ) AS missing_users
       FROM footy_cutover.matches m
       JOIN footy_cutover.stages s ON s.id=m.stage_id AND s.is_current AND s.status='published'
       JOIN footy_cutover.teams h ON h.id=m.home_team_id
@@ -76,7 +81,10 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
     }).format(new Date(String(match.deadline)));
     const text = previewMatchId
       ? `Тестовое напоминание клуба. Матч «${match.home} — ${match.away}». Дедлайн: ${deadline} МСК. Действий не требуется.`
-      : renderTelegramTemplate(settings!.template, `${match.home} — ${match.away}`, deadline);
+      : renderTelegramTemplate(settings!.template, `${match.home} — ${match.away}`, deadline)
+        + "\n\n" + (Array.isArray(match.missing_users) && match.missing_users.length
+          ? "Не подали прогноз: " + match.missing_users.join(", ") + "."
+          : "Все участники подали прогноз.");
     const path = `/bot${botToken}/sendMessage`;
     const body = JSON.stringify({chat_id: chatId, text, disable_web_page_preview: true});
     try {
