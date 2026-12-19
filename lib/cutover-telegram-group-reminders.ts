@@ -15,7 +15,7 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
     CROSS JOIN jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS w(key text, minutes integer)
     WHERE m.status='scheduled' AND COALESCE(m.deadline_at,m.kickoff_at)>now()
       AND CASE WHEN ${previewMatchId}::bigint IS NULL THEN
-        COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes) BETWEEN now()-interval '20 minutes' AND now()
+        COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes) BETWEEN now()-interval '35 minutes' AND now()
       ELSE m.id=${previewMatchId}::bigint AND w.key='24h' END
       AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches t WHERE t.match_id=m.id)
       AND (NOT ${onlyMissing}::boolean OR EXISTS (
@@ -60,7 +60,7 @@ export async function runTelegramGroupReminders(sql: NeonQueryFunction<false, fa
           AND (${previewMatchId !== null}::boolean OR EXISTS (
             SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(windows)}::jsonb) AS w(key text,minutes integer)
             WHERE w.key=${String(job.window_key)} AND COALESCE(m.deadline_at,m.kickoff_at)-make_interval(mins=>w.minutes)
-              BETWEEN now()-interval '20 minutes' AND now()
+              BETWEEN now()-interval '35 minutes' AND now()
           ))
         AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches t WHERE t.match_id=m.id)
         AND (${previewMatchId !== null}::boolean OR EXISTS (SELECT 1 FROM cutover_auth.telegram_admin_settings cfg WHERE cfg.singleton AND cfg.enabled AND cfg.group_enabled AND cfg.revision=${settings?.revision ?? '0'}::bigint AND cfg.group_chat_id=${chatId}))
