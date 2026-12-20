@@ -1,8 +1,6 @@
 name: Footy Neon sync scheduler (30 min)
 
 on:
-  schedule:
-    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:

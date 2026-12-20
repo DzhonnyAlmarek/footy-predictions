@@ -3,8 +3,6 @@
 name: Footy Neon migration read-only audit
 
 on:
-  schedule:
-    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 permissions:
