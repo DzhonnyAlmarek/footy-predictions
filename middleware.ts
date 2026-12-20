@@ -89,6 +89,26 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Explicitly gated Telegram and coverage APIs. Every endpoint independently
+  // validates its session or secret; never expose these routes on legacy/test targets.
+  const predictionControlRoutes = new Set([
+    "/api/cutover/telegram",
+    "/api/cutover/telegram-webhook",
+    "/api/cutover/telegram-reminders",
+    "/api/cutover/telegram-diagnostics",
+    "/api/cutover/admin/prediction-control",
+  ]);
+  const isCutoverCandidate = process.env.DEPLOY_TARGET === "yandex-neon-production-candidate" &&
+    process.env.ENABLE_CUTOVER_PRODUCTION_CANDIDATE === "true";
+  const isCutoverPreview = process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview";
+  if (predictionControlRoutes.has(pathname) &&
+      (isCutoverCandidate || isCutoverPreview) &&
+      process.env.ENABLE_CUTOVER_PREVIEW === "true" &&
+      (pathname === "/api/cutover/admin/prediction-control" ||
+        process.env.ENABLE_CUTOVER_TELEGRAM === "true")) {
+    return NextResponse.next();
+  }
+
   // Opt-in, read-only cutover verification endpoint; route enforces its own token.
   if ((pathname === "/cutover-participant" || pathname === "/api/cutover/archive" || pathname === "/api/cutover/club-records" || pathname === "/api/cutover/current-table" || pathname === "/api/cutover/leaderboard" || pathname === "/api/cutover/golden-boot" || pathname === "/api/cutover/golden-whistle" || pathname === "/api/cutover/grand-prix" || pathname === "/api/cutover/admin" || pathname === "/api/cutover/save-prediction" || pathname === "/api/cutover/schedule" || pathname === "/api/cutover/summary" || pathname === "/api/cutover/matches" || pathname === "/api/cutover/prediction-coverage" || pathname === "/api/cutover/validation" || pathname === "/api/cutover/my-predictions" || pathname === "/api/cutover/session" || pathname === "/api/cutover/logout" || pathname === "/api/cutover/login" || pathname === "/api/cutover/participants" || pathname === "/api/cutover/change-password" || pathname === "/api/cutover/admin/reset-password" || pathname === "/api/cutover/redeem-reset-link") &&
       ((process.env.DEPLOY_TARGET === "yandex-neon-cutover-preview" &&

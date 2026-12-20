@@ -1,0 +1,30 @@
+# DRAFT ONLY — DO NOT DEPLOY WITHOUT APPROVAL.
+# Public surface: exactly POST /api/cutover/telegram-webhook.
+# Target remains a PRIVATE Yandex Serverless Container.
+# Requires a gateway-specific least-privilege invoker service account.
+# Uses app-side X-Telegram-Bot-Api-Secret-Token verification.
+openapi: 3.0.0
+info:
+  title: Murashev Club isolated Telegram preview webhook gateway
+  version: 0.1.0-draft
+  description: Private test container webhook only; no other application routes exposed
+paths:
+  /api/cutover/telegram-webhook:
+    post:
+      operationId: telegramPreviewWebhook
+      summary: Telegram private preview webhook
+      responses:
+        '200':
+          description: Acknowledged by private application
+        '403':
+          description: Secret header rejected by private application
+        '404':
+          description: Telegram disabled in private application
+        '413':
+          description: Payload too large
+      x-yc-apigateway-integration:
+        type: serverless_containers
+        container_id: bba2vqkcdobbhl18ue29
+        # Placeholder deliberately prevents use without creating/scoping
+        # the gateway invoker account and confirming its IAM permissions.
+        service_account_id: REPLACE_WITH_DEDICATED_PREVIEW_GATEWAY_INVOKER_ID

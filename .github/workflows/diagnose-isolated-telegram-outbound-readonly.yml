@@ -1,0 +1,101 @@
+name: Diagnose isolated Telegram outbound metadata (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DIAGNOSE-TELEGRAM-READONLY; no deploy and no message"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  diagnose:
+    if: github.repository == 'DzhonnyAlmarek/footy-predictions' && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129' && inputs.confirmation == 'DIAGNOSE-TELEGRAM-READONLY'
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 8
+    env:
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
+      CONTAINER_ID: bba2vqkcdobbhl18ue29
+      REVISION_ID: bbau8fu79g5aeegomkhn
+      SA_ID: ajefphrico3hogta85jt
+      BOT_SECRET_ID: e6qrkhditdi0hrhil6um
+      BOT_VERSION_ID: e6q0sn7lvit5offi0l1g
+      API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
+    steps:
+      - name: Confirm restricted targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$FOLDER_ID" = b1gtdrn5t149v0ckl6ql
+          test "$CONTAINER_ID" = bba2vqkcdobbhl18ue29
+          test "$REVISION_ID" = bbau8fu79g5aeegomkhn
+          echo "Read-only verification of fixed isolated test resource IDs"
+      - name: Obtain GitHub OIDC identity
+        uses: actions/github-script@v7
+        id: oidc
+        with:
+          script: |
+            const token = await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('jwt', token);
+      - name: Query revision metadata and logging REST availability
+        shell: bash
+        env:
+          OIDC_JWT: ${{ steps.oidc.outputs.jwt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/tg-iam.json /tmp/tg-rev.json /tmp/tg-revisions.json /tmp/tg-groups.json' EXIT
+          code="$(curl -sS -o /tmp/tg-iam.json -w '%{http_code}' --max-time 25 -X POST \
+            https://auth.yandex.cloud/oauth/token \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=$SA_ID" \
+            --data-urlencode "subject_token=$OIDC_JWT" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          test "$code" = 200 || { echo "IAM token exchange failed: HTTP $code"; exit 1; }
+          token="$(jq -er '.access_token' /tmp/tg-iam.json)"
+          echo "::add-mask::$token"
+          header="Authorization: Bearer $token"
+          code="$(curl -sS -o /tmp/tg-revisions.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/revisions?containerId=$CONTAINER_ID&pageSize=100")"
+          test "$code" = 200 || { echo "Revision inventory HTTP $code"; exit 1; }
+          jq -e --arg rev "$REVISION_ID" --arg id "$CONTAINER_ID" '
+            [.revisions[]? | select(.id==$rev and .containerId==$id and .status=="ACTIVE")] | length==1
+          ' /tmp/tg-revisions.json >/dev/null || {
+            echo "Active test revision changed; no further check"; exit 1;
+          }
+          code="$(curl -sS -o /tmp/tg-rev.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/revisions/$REVISION_ID")"
+          test "$code" = 200 || { echo "Revision metadata HTTP $code"; exit 1; }
+          jq -e --arg cid "$CONTAINER_ID" --arg bot "$BOT_SECRET_ID" --arg version "$BOT_VERSION_ID" '
+            .containerId==$cid and .status=="ACTIVE" and
+            .image.environment.ENABLE_CUTOVER_TELEGRAM=="true" and
+            ([.secrets[]? | select(.environmentVariable=="CUTOVER_TELEGRAM_BOT_TOKEN" and .id==$bot and .versionId==$version and .key=="CUTOVER_TELEGRAM_BOT_TOKEN")] | length==1)
+          ' /tmp/tg-rev.json >/dev/null || {
+            echo "Bot Lockbox ref or test flag mismatch; no additional action"; exit 1;
+          }
+          jq -r '
+            "Active test revision: " + .id,
+            "Test Telegram gate enabled: " + ((.image.environment.ENABLE_CUTOVER_TELEGRAM=="true")|tostring),
+            "Bot token binding matches pinned Lockbox reference: true",
+            "Connectivity object present: " + ((.connectivity!=null)|tostring),
+            "Connectivity type: " + (if .connectivity==null then "default" else (.connectivity|keys|join(",")) end),
+            "Log options present: " + ((.logOptions!=null)|tostring),
+            "Log options keys: " + (if .logOptions==null then "default" else (.logOptions|keys|join(",")) end)
+          ' /tmp/tg-rev.json
+          code="$(curl -sS -o /tmp/tg-groups.json -w '%{http_code}' --max-time 20 -H "$header" \
+            "https://logging.api.cloud.yandex.net/logging/v1/logGroups?folderId=$FOLDER_ID&pageSize=100")" || code="transport_error"
+          echo "Cloud Logging REST list HTTP status: $code"
+          if [[ "$code" == "200" ]]; then
+            jq -r '"Cloud Logging group count: " + ((.groups // [])|length|tostring),
+              "Default group present: " + ([.groups[]? | select(.name=="default")]|length>0|tostring)' /tmp/tg-groups.json
+          elif [[ "$code" == "403" ]]; then
+            echo "Logging API permission denied for CI identity; no roles changed."
+          else
+            echo "Logging REST not available via CI; no retry or changes."
+          fi
+          echo "No webhook requests, database changes, messages, registry writes or container deploys."

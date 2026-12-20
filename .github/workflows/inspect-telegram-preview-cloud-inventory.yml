@@ -1,0 +1,94 @@
+name: Inspect isolated Telegram gateway prerequisites (read only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  inspect:
+    if: github.repository == 'DzhonnyAlmarek/footy-predictions' && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129'
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 5
+    env:
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      PREVIEW_CONTAINER_ID: bba2vqkcdobbhl18ue29
+    steps:
+      - name: Acquire GitHub OIDC identity
+        uses: actions/github-script@v7
+        id: oidc
+        with:
+          script: |
+            const token = await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('jwt', token);
+      - name: Read API Gateway, IAM and active preview metadata ONLY
+        shell: bash
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.jwt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/tg-inventory-*.json' EXIT
+          code="$(curl -sS -o /tmp/tg-inventory-token.json -w '%{http_code}' --max-time 25 -X POST 'https://auth.yandex.cloud/oauth/token' \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=$SERVICE_ACCOUNT_ID" \
+            --data-urlencode "subject_token=$GITHUB_OIDC_JWT" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          test "$code" = 200 || { echo "IAM token HTTP $code"; exit 1; }
+          token="$(jq -er .access_token /tmp/tg-inventory-token.json)"
+          echo "::add-mask::$token"
+          get_status() {
+            local label="$1" url="$2" output="$3"
+            local code
+            code="$(curl -sS -o "$output" -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $token" "$url")"
+            echo "$label HTTP: $code"
+            test "$code" = 200
+          }
+          if get_status "API Gateways inventory" \
+            "https://serverless-apigateway.api.cloud.yandex.net/apigateways/v1/apigateways?folderId=$FOLDER_ID&pageSize=100" \
+            /tmp/tg-inventory-gateways.json; then
+            jq -r '
+              "API gateway count (first page): " + ((.apiGateways // [])|length|tostring),
+              "Inventory pagination complete: " + (((.nextPageToken // "")=="")|tostring),
+              (.apiGateways[]? | select((.name//"") | test("telegram|footy|murashev|webhook";"i")) |
+                "Candidate gateway: " + .name + " (ID " + .id + ", status " + (.status//"unknown") + ")")
+            ' /tmp/tg-inventory-gateways.json
+          else echo "No permission to list API gateways; treat existence as UNKNOWN, not absent."; fi
+          if get_status "Service accounts inventory" \
+            "https://iam.api.cloud.yandex.net/iam/v1/serviceAccounts?folderId=$FOLDER_ID&pageSize=100" \
+            /tmp/tg-inventory-accounts.json; then
+            jq -r '
+              "Service account count (first page): " + ((.serviceAccounts // [])|length|tostring),
+              "Inventory pagination complete: " + (((.nextPageToken // "")=="")|tostring),
+              (.serviceAccounts[]? | select((.name//"") | test("gateway|telegram|webhook|footy";"i")) |
+               "Candidate account: " + .name + " (ID " + .id + ")")
+            ' /tmp/tg-inventory-accounts.json
+          else echo "No permission to list service accounts; treat existence as UNKNOWN, not absent."; fi
+          get_status "Active revision lookup" \
+            "https://serverless-containers.api.cloud.yandex.net/containers/v1/revisions?containerId=$PREVIEW_CONTAINER_ID&pageSize=100" \
+            /tmp/tg-inventory-revisions.json
+          rev="$(jq -er --arg cid "$PREVIEW_CONTAINER_ID" '
+            [.revisions[]? | select(.containerId==$cid and .status=="ACTIVE")] |
+            if length==1 then .[0].id else empty end' /tmp/tg-inventory-revisions.json)"
+          get_status "Active revision metadata" \
+            "https://serverless-containers.api.cloud.yandex.net/containers/v1/revisions/$rev" \
+            /tmp/tg-inventory-active.json
+          jq -e --arg cid "$PREVIEW_CONTAINER_ID" --arg rev "$rev" \
+            '.containerId==$cid and .id==$rev and .status=="ACTIVE"' /tmp/tg-inventory-active.json >/dev/null
+          echo "Verified active preview revision: $rev"
+          jq -r --arg cid "$PREVIEW_CONTAINER_ID" '
+            "Preview container verified: " + ((.containerId==$cid)|tostring),
+            "Telegram disabled in current env: " + ((.image.environment.ENABLE_CUTOVER_TELEGRAM=="false")|tostring),
+            "Telegram bot token Lockbox reference present: " + (([.secrets[]? | select(.environmentVariable=="CUTOVER_TELEGRAM_BOT_TOKEN")]|length==1)|tostring),
+            "Webhook secret Lockbox reference present: " + (([.secrets[]? | select(.environmentVariable=="CUTOVER_TELEGRAM_WEBHOOK_SECRET")]|length==1)|tostring),
+            "Cron secret Lockbox reference present: " + (([.secrets[]? | select(.environmentVariable=="CUTOVER_REMINDER_CRON_SECRET")]|length==1)|tostring),
+            "Webhook secret plain env name present (do not use raw secret): " + (((.image.environment//{})|has("CUTOVER_TELEGRAM_WEBHOOK_SECRET"))|tostring),
+            "Cron secret plain env name present (do not use raw secret): " + (((.image.environment//{})|has("CUTOVER_REMINDER_CRON_SECRET"))|tostring)
+          ' /tmp/tg-inventory-active.json
+          echo "Read-only inventory complete: NO service account, gateway, webhook, IAM policy, Lockbox payload or revision modified."

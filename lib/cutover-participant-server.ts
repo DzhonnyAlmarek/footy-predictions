@@ -12,6 +12,9 @@ export function cutoverAuthEnabled(): boolean {
   const target = process.env.DEPLOY_TARGET;
   const pinnedHost: Record<string, string> = {
     "yandex-neon-production-candidate": "ep-divine-rain-b1d1r892.c-5.eu-central-1.aws.neon.tech",
+    // The preview Lockbox hostname was verified against Neon endpoint metadata.
+    // Fail closed rather than silently accepting the working candidate endpoint.
+    "yandex-neon-cutover-preview": "ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech",
     "yandex-neon-admin-isolated": "ep-curly-wildflower-b1bo8av4.c-5.eu-central-1.aws.neon.tech",
   };
   if (target !== undefined && target in pinnedHost && allowed !== pinnedHost[target]) return false;

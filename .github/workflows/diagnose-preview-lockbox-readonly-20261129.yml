@@ -1,0 +1,80 @@
+name: Diagnose isolated preview Lockbox bindings (read only)
+
+on:
+  push:
+    branches: [feature/prediction-control-telegram-20261129]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  diagnose:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'diag: inspect isolated preview Lockbox bindings once' && github.ref == 'refs/heads/feature/prediction-control-telegram-20261129'
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 5
+    env:
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      PREVIEW_LOCKBOX_ID: e6q95mcqjekra01f6ojm
+      PREVIEW_LOCKBOX_VERSION: e6qqq1m9eufjilmgdisl
+      TELEGRAM_LOCKBOX_ID: e6qrkhditdi0hrhil6um
+      TELEGRAM_LOCKBOX_VERSION: e6q0sn7lvit5offi0l1g
+      API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
+    steps:
+      - name: Get GitHub OIDC identity
+        uses: actions/github-script@v7
+        id: oidc
+        with:
+          script: |
+            const token=await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token); core.setOutput('jwt',token);
+      - name: Inspect metadata only without deployment
+        shell: bash
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.jwt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/diag-iam.json /tmp/diag-list.json /tmp/diag-revisions.json /tmp/diag-active.json' EXIT
+          code="$(curl -sS -o /tmp/diag-iam.json -w '%{http_code}' --max-time 25 -X POST 'https://auth.yandex.cloud/oauth/token' \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=$SERVICE_ACCOUNT_ID" \
+            --data-urlencode "subject_token=$GITHUB_OIDC_JWT" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          test "$code" = 200 || { echo "IAM access HTTP $code"; exit 1; }
+          token="$(jq -er .access_token /tmp/diag-iam.json)"
+          echo "::add-mask::$token"
+          code="$(curl -sS -o /tmp/diag-list.json -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $token" "$API_URL/containers?folderId=$FOLDER_ID&pageSize=100")"
+          test "$code" = 200 || { echo "Container list HTTP $code"; exit 1; }
+          container_id="$(jq -er --arg folder "$FOLDER_ID" '[.containers[] | select(.name=="footy-cutover-preview" and .folderId==$folder)] | if length==1 then .[0].id else empty end' /tmp/diag-list.json)"
+          echo "Preview metadata: container found by exact name and folder."
+          code="$(curl -sS -o /tmp/diag-revisions.json -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $token" "$API_URL/revisions?containerId=$container_id&pageSize=100")"
+          test "$code" = 200 || { echo "Revisions HTTP $code"; exit 1; }
+          active="$(jq -er --arg id "$container_id" '[.revisions[]? | select(.containerId==$id and .status=="ACTIVE")] | if length==1 then .[0].id else empty end' /tmp/diag-revisions.json)"
+          code="$(curl -sS -o /tmp/diag-active.json -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $token" "$API_URL/revisions/$active")"
+          test "$code" = 200 || { echo "Active revision HTTP $code"; exit 1; }
+          echo "Preview active revision: $active"
+          jq -r --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" --arg tid "$TELEGRAM_LOCKBOX_ID" --arg tvid "$TELEGRAM_LOCKBOX_VERSION" '
+            "Lockbox binding count: " + ((.secrets // [])|length|tostring),
+            "Binding JSON metadata fields: " + ((.secrets[0] // {})|keys|join(",")),
+            ((.image.environment // {}) as $env |
+              (["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL","CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST","CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN","CUTOVER_TELEGRAM_BOT_TOKEN"] |
+              .[] | . as $name |
+              "ENV_KEY " + $name + ": " + (if ($env|has($name)) then "present (value hidden)" else "absent" end))),
+            ((.secrets // []) as $bindings |
+              [["CUTOVER_AUTH_DATABASE_URL",$sid,$vid],["CUTOVER_PREVIEW_DATABASE_URL",$sid,$vid],
+                ["CUTOVER_AUTH_ALLOWED_HOST",$sid,$vid],["CUTOVER_PREVIEW_ALLOWED_HOST",$sid,$vid],
+                ["CUTOVER_RATE_PEPPER",$sid,$vid],["CUTOVER_PREVIEW_CHECK_TOKEN",$sid,$vid],
+                ["CUTOVER_TELEGRAM_BOT_TOKEN",$tid,$tvid]] |
+              .[] | . as $want |
+              ([$bindings[] | select(.environmentVariable==$want[0])] as $matches |
+                "BINDING " + $want[0] + ": " +
+                (if ($matches|length)==0 then "absent"
+                 elif ($matches|length)>1 then "duplicate"
+                 elif $matches[0].id==$want[1] and $matches[0].versionId==$want[2] and $matches[0].key==$want[0] then "expected"
+                 else "mismatch (secret value hidden)" end))))
+          ' /tmp/diag-active.json
+          echo "Read-only complete. No secret values printed. No cloud writes."

@@ -1,0 +1,373 @@
+name: Deploy ONE isolated Telegram preview revision (Telegram OFF)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DEPLOY-ONLY-PREVIEW to update the isolated test container, Telegram stays OFF"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-only-footy-cutover-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    if: github.ref == 'refs/heads/feature/prediction-control-telegram-20261129' && inputs.confirmation == 'DEPLOY-ONLY-PREVIEW' && github.repository == 'DzhonnyAlmarek/footy-predictions'
+    runs-on: ubuntu-latest
+    environment: yandex-test
+    timeout-minutes: 12
+    env:
+      FOLDER_ID: b1gtdrn5t149v0ckl6ql
+      SERVICE_ACCOUNT_ID: ajefphrico3hogta85jt
+      RUNTIME_SERVICE_ACCOUNT_ID: ajekinma5dcn8agcht7a
+      PREVIEW_LOCKBOX_ID: e6q95mcqjekra01f6ojm
+      PREVIEW_LOCKBOX_VERSION: e6qqq1m9eufjilmgdisl
+      TELEGRAM_LOCKBOX_ID: e6qrkhditdi0hrhil6um
+      TELEGRAM_LOCKBOX_VERSION: e6q0sn7lvit5offi0l1g
+      API_URL: https://serverless-containers.api.cloud.yandex.net/containers/v1
+
+      EXPECTED_NEON_HOST: ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
+      EXPECTED_SOURCE_SHA: d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581
+      IMAGE_BY_DIGEST: registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98
+    steps:
+      - name: Validate precise test-only target
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$FOLDER_ID" = b1gtdrn5t149v0ckl6ql
+          test "$EXPECTED_NEON_HOST" = ep-icy-union-b1h1p4zn.c-5.eu-central-1.aws.neon.tech
+          test "$EXPECTED_SOURCE_SHA" = d6c80cc4aab3e3cb1af7e92d87a91b1cc7956581
+          test "$IMAGE_BY_DIGEST" = 'registry.yandexcloud.net/crpocq57tud830bhe7ck/footy-cutover-preview@sha256:0cf0a7a09bfc0130f605aa53d96e2e4e0797a419b01a3f654e68ef3a73604f98'
+          echo "Only isolated preview target authorized; source: $EXPECTED_SOURCE_SHA"
+      - name: Obtain existing GitHub OIDC identity
+        uses: actions/github-script@v7
+        id: oidc
+        with:
+          script: |
+            const token = await core.getIDToken('https://github.com/DzhonnyAlmarek');
+            core.setSecret(token);
+            core.setOutput('jwt', token);
+      - name: Obtain Yandex IAM token without disclosing credentials
+        shell: bash
+        env:
+          GITHUB_OIDC_JWT: ${{ steps.oidc.outputs.jwt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          code="$(curl -sS -o /tmp/y-iam.json -w '%{http_code}' --max-time 25 -X POST \
+            'https://auth.yandex.cloud/oauth/token' \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=$SERVICE_ACCOUNT_ID" \
+            --data-urlencode "subject_token=$GITHUB_OIDC_JWT" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token')"
+          test "$code" = 200 || { echo "Yandex IAM exchange failed: HTTP $code (body hidden)"; exit 1; }
+          token="$(jq -er '.access_token' /tmp/y-iam.json)"
+          echo "::add-mask::$token"
+          echo "YC_IAM_TOKEN=$token" >> "$GITHUB_ENV"
+          rm -f /tmp/y-iam.json
+      - name: Inspect exact active revision and preserve full safe configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json /tmp/preview-lockbox-versions.json' EXIT
+          header="Authorization: Bearer $YC_IAM_TOKEN"
+          # Discover the preview container by exact folder and name, never by
+          # a manually transcribed ID (1 and l are visually ambiguous).
+          folder_code="$(curl -sS -o /tmp/preview-folder-containers.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "$API_URL/containers?folderId=$FOLDER_ID&pageSize=100")"
+          test "$folder_code" = 200 || { echo "Target folder list failed: HTTP $folder_code"; exit 1; }
+          count="$(jq -er --arg folder "$FOLDER_ID" '
+            [.containers[]? | select(.name=="footy-cutover-preview" and .folderId==$folder)] | length
+          ' /tmp/preview-folder-containers.json)"
+          test "$count" = 1 || { echo "Expected exactly one footy-cutover-preview in target folder, found $count; abort"; exit 1; }
+          CONTAINER_ID="$(jq -er --arg folder "$FOLDER_ID" '
+            [.containers[]? | select(.name=="footy-cutover-preview" and .folderId==$folder)][0].id
+          ' /tmp/preview-folder-containers.json)"
+          [[ "$CONTAINER_ID" =~ ^bba[a-z0-9]+$ ]] || { echo "Unexpected container ID format"; exit 1; }
+          ORIGIN="https://$CONTAINER_ID.containers.yandexcloud.net"
+          echo "Verified preview container name and folder: ID $CONTAINER_ID"
+          echo "CONTAINER_ID=$CONTAINER_ID" >> "$GITHUB_ENV"
+          echo "ORIGIN=$ORIGIN" >> "$GITHUB_ENV"
+          code="$(curl -sS -o /tmp/preview-container.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "$API_URL/containers/$CONTAINER_ID")"
+          test "$code" = 200 || { echo "Verified preview ID not readable: HTTP $code"; exit 1; }
+          jq -e --arg id "$CONTAINER_ID" --arg folder "$FOLDER_ID" '
+            .id==$id and .name=="footy-cutover-preview" and .folderId==$folder
+          ' /tmp/preview-container.json >/dev/null || { echo "Container name/folder mismatch; abort"; exit 1; }
+          code="$(curl -sS -o /tmp/preview-revisions.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/revisions?containerId=$CONTAINER_ID&pageSize=100")"
+          test "$code" = 200 || { echo "Preview revision listing failed: HTTP $code"; exit 1; }
+          active="$(jq -er --arg id "$CONTAINER_ID" '[.revisions[]? | select(.containerId==$id and .status=="ACTIVE")] | if length==1 then .[0].id else empty end' /tmp/preview-revisions.json)"
+          test -n "$active" || { echo "Expected exactly one ACTIVE preview revision"; exit 1; }
+          code="$(curl -sS -o /tmp/preview-current.json -w '%{http_code}' --max-time 20 -H "$header" "$API_URL/revisions/$active")"
+          test "$code" = 200 || { echo "Active revision lookup failed: HTTP $code"; exit 1; }
+          jq -e --arg id "$CONTAINER_ID" --arg runtime "$RUNTIME_SERVICE_ACCOUNT_ID" '
+            .containerId==$id and .status=="ACTIVE"
+            and .serviceAccountId==$runtime and .resources.memory!=null
+            and .resources.cores!=null and .image.imageUrl!=null
+            and ((.image.environment.DEPLOY_TARGET // "yandex-neon-cutover-preview")=="yandex-neon-cutover-preview")
+            and ((.image.environment.ENABLE_CUTOVER_TELEGRAM // "false")!="true")
+          ' /tmp/preview-current.json >/dev/null || { echo "Preview active revision safety check failed"; exit 1; }
+          jq -e '
+            ((.storageMounts // [])==[]) and ((.mounts // [])==[])
+            and ((.asyncInvocationConfig // {})=={}) and ((.metadataOptions // {})=={})
+            and ((.runtime // {})=={} or (.runtime.http // null)!=null)
+          ' /tmp/preview-current.json >/dev/null || { echo "Nonstandard mounts/runtime/options: manual review required"; exit 1; }
+          # Verify the ACTUAL Lockbox secret behind all six active bindings
+          # via metadata GET. Do not fetch payload or accept a name inferred from UI.
+          actual_secret_id="$(jq -er '
+            [.secrets[]? | select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL")] |
+            if length==1 then .[0].id else empty end
+          ' /tmp/preview-current.json)"
+          jq -e --arg sid "$actual_secret_id" '
+            ["CUTOVER_AUTH_DATABASE_URL", "CUTOVER_PREVIEW_DATABASE_URL",
+             "CUTOVER_AUTH_ALLOWED_HOST", "CUTOVER_PREVIEW_ALLOWED_HOST",
+             "CUTOVER_RATE_PEPPER", "CUTOVER_PREVIEW_CHECK_TOKEN"] as $names |
+            ([.secrets[]? | select(.environmentVariable as $n | $names | index($n))] |
+              length == 6 and all(.[]; .id == $sid and .key == .environmentVariable))
+          ' /tmp/preview-current.json >/dev/null || {
+            echo "Six active DB/auth Lockbox references differ in secret ID or key; abort"; exit 1;
+          }
+          # Reuse the version already bound to the ACTIVE preview revision.
+          # NEVER replace it with a different version inferred from an editor screenshot.
+          actual_version_id="$(jq -er '
+            [.secrets[]? |
+             select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL" or
+                    .environmentVariable=="CUTOVER_PREVIEW_DATABASE_URL" or
+                    .environmentVariable=="CUTOVER_AUTH_ALLOWED_HOST" or
+                    .environmentVariable=="CUTOVER_PREVIEW_ALLOWED_HOST" or
+                    .environmentVariable=="CUTOVER_RATE_PEPPER" or
+                    .environmentVariable=="CUTOVER_PREVIEW_CHECK_TOKEN") |
+             .versionId] | if length==6 and (unique|length)==1 then .[0] else empty end
+          ' /tmp/preview-current.json)" || {
+            echo "Six active DB/auth bindings do not share one pinned version; abort"; exit 1;
+          }
+          test -n "$actual_version_id"
+          echo "All six existing preview bindings use one consistent pinned version."
+          secret_code="$(curl -sS -o /tmp/preview-lockbox-metadata.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets/$actual_secret_id")"
+          if [[ "$secret_code" != 200 ]]; then
+            echo "Cannot independently verify Lockbox secret metadata: HTTP $secret_code; no deployment attempted."
+            echo "Only Lockbox metadata access is needed (not payload access)."
+            exit 1
+          fi
+          jq -e --arg sid "$actual_secret_id" --arg folder "$FOLDER_ID" '
+            .id==$sid and .folderId==$folder and .name=="footy-cutover-preview" and .status=="ACTIVE"
+          ' /tmp/preview-lockbox-metadata.json >/dev/null || {
+            jq -r --arg sid "$actual_secret_id" --arg folder "$FOLDER_ID" '
+              "Lockbox secret ID matches active binding: " + ((.id==$sid)|tostring),
+              "Lockbox secret name matches preview: " + ((.name=="footy-cutover-preview")|tostring),
+              "Lockbox folder matches verified test folder: " + ((.folderId==$folder)|tostring),
+              "Lockbox secret ACTIVE: " + ((.status=="ACTIVE")|tostring)
+            ' /tmp/preview-lockbox-metadata.json
+            echo "Lockbox secret identity mismatch; deployment blocked"; exit 1;
+          }
+          versions_code="$(curl -sS -o /tmp/preview-lockbox-versions.json -w '%{http_code}' --max-time 20 \
+            -H "$header" "https://lockbox.api.cloud.yandex.net/lockbox/v1/secrets/$actual_secret_id/versions?pageSize=1000")"
+          test "$versions_code" = 200 || {
+            echo "Cannot verify Lockbox version metadata: HTTP $versions_code; deployment blocked"; exit 1;
+          }
+          jq -e --arg sid "$actual_secret_id" --arg version "$actual_version_id" '
+            ((.nextPageToken // "")=="") and
+            ([.versions[]? | select(.id==$version and .secretId==$sid and .status=="ACTIVE")
+             | select((["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
+                        "CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST",
+                        "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN"]
+                         - (.payloadEntryKeys // []))|length==0)] | length==1)
+          ' /tmp/preview-lockbox-versions.json >/dev/null || {
+            echo "Lockbox version verification failed; safe metadata breakdown:"
+            jq -r --arg sid "$actual_secret_id" --arg version "$actual_version_id" '
+              [ .versions[]? | select(.id==$version) ] as $matches |
+              "Expected version found: " + (($matches|length==1)|tostring),
+              "Pagination complete: " + ((.nextPageToken // "" == "")|tostring),
+              ($matches[]? |
+                "Version belongs to actual preview secret: " + ((.secretId==$sid)|tostring),
+                "Version ACTIVE: " + ((.status=="ACTIVE")|tostring),
+                "Missing required keys: " + (
+                  ["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
+                   "CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST",
+                   "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN"]
+                  - (.payloadEntryKeys // []) | if length==0 then "none" else join(", ") end
+                )
+              )
+            ' /tmp/preview-lockbox-versions.json
+            echo "Deployment blocked; no Yandex revision mutation."
+            exit 1;
+          }
+          PREVIEW_LOCKBOX_VERSION="$actual_version_id"
+          echo "PREVIEW_LOCKBOX_VERSION=$PREVIEW_LOCKBOX_VERSION" >> "$GITHUB_ENV"
+          PREVIEW_LOCKBOX_ID="$actual_secret_id"
+          echo "PREVIEW_LOCKBOX_ID=$PREVIEW_LOCKBOX_ID" >> "$GITHUB_ENV"
+          echo "Existing six binding IDs independently verified as the named preview secret (payload unread)."
+          # Earlier UI screenshots showed test-only Lockbox bindings in the editor,
+          # not necessarily in the active revision. Preserve old bindings; add
+          # verified test bindings only if missing. A conflicting binding blocks deploy.
+          jq -e --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" \
+            --arg tid "$TELEGRAM_LOCKBOX_ID" --arg tvid "$TELEGRAM_LOCKBOX_VERSION" '
+            ((.image.environment // {}) as $env |
+              ([$env | keys[] | select(test("DATABASE_URL$|ALLOWED_HOST$|_TOKEN$"))] | length)==0)
+            and ((.secrets // []) as $secrets |
+              ([["CUTOVER_AUTH_DATABASE_URL",$sid,$vid],
+                ["CUTOVER_PREVIEW_DATABASE_URL",$sid,$vid],
+                ["CUTOVER_AUTH_ALLOWED_HOST",$sid,$vid],
+                ["CUTOVER_PREVIEW_ALLOWED_HOST",$sid,$vid],
+                ["CUTOVER_RATE_PEPPER",$sid,$vid],
+                ["CUTOVER_PREVIEW_CHECK_TOKEN",$sid,$vid],
+                ["CUTOVER_TELEGRAM_BOT_TOKEN",$tid,$tvid]] |
+               all(.[]; . as $expected |
+                 ([$secrets[] | select(.environmentVariable==$expected[0])] |
+                   length==0 or (length==1 and .[0].id==$expected[1] and .[0].key==$expected[0]))))
+            )
+          ' /tmp/preview-current.json >/dev/null || {
+            echo "Unsafe/conflicting secret or raw DB configuration; diagnostics (metadata only):"
+            jq -r --arg sid "$PREVIEW_LOCKBOX_ID" --arg vid "$PREVIEW_LOCKBOX_VERSION" \
+              --arg tid "$TELEGRAM_LOCKBOX_ID" --arg tvid "$TELEGRAM_LOCKBOX_VERSION" '
+              "Active Lockbox reference count: " + ((.secrets // [])|length|tostring),
+              "Active Lockbox metadata field names: " + ((.secrets[0] // {})|keys|join(",")),
+              ((.image.environment // {}) as $env |
+                ["CUTOVER_AUTH_DATABASE_URL","CUTOVER_PREVIEW_DATABASE_URL",
+                 "CUTOVER_AUTH_ALLOWED_HOST","CUTOVER_PREVIEW_ALLOWED_HOST",
+                 "CUTOVER_RATE_PEPPER","CUTOVER_PREVIEW_CHECK_TOKEN",
+                 "CUTOVER_TELEGRAM_BOT_TOKEN"][] as $name |
+                 "Plain ENV key " + $name + ": " +
+                 (if $env|has($name) then "present (value hidden)" else "absent" end)),
+              ((.secrets // []) as $bindings |
+                [["CUTOVER_AUTH_DATABASE_URL",$sid,$vid],
+                 ["CUTOVER_PREVIEW_DATABASE_URL",$sid,$vid],
+                 ["CUTOVER_AUTH_ALLOWED_HOST",$sid,$vid],
+                 ["CUTOVER_PREVIEW_ALLOWED_HOST",$sid,$vid],
+                 ["CUTOVER_RATE_PEPPER",$sid,$vid],
+                 ["CUTOVER_PREVIEW_CHECK_TOKEN",$sid,$vid],
+                 ["CUTOVER_TELEGRAM_BOT_TOKEN",$tid,$tvid]][] as $want |
+                 ([$bindings[] | select(.environmentVariable==$want[0])] as $matches |
+                 "Lockbox " + $want[0] + ": " +
+                   (if ($matches|length)==0 then "absent"
+                    elif ($matches|length)>1 then "duplicate"
+                    elif $matches[0].id==$want[1] and $matches[0].versionId==$want[2] and $matches[0].key==$want[0]
+                    then "expected" 
+                    elif $matches[0].id==$want[1] and $matches[0].key==$want[0]
+                    then "version differs (safe to pin verified version)"
+                    elif $matches[0].id!=$want[1] then "secret ID mismatch (blocked)"
+                    else "key mismatch (blocked)" end)))
+            ' /tmp/preview-current.json
+            echo "Deployment blocked before any Yandex revision mutation."
+            exit 1;
+          }
+          echo "Existing Lockbox secret IDs and keys verified; approved preview versions will be pinned."
+          jq --arg image "$IMAGE_BY_DIGEST" --arg id "$CONTAINER_ID" \
+             --arg origin "$ORIGIN" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" \
+             --arg aid "$PREVIEW_LOCKBOX_ID" --arg avid "$PREVIEW_LOCKBOX_VERSION" '
+            {
+              containerId:$id,
+              description:"Isolated Telegram preview test; notifications OFF",
+              resources:.resources,
+              executionTimeout:.executionTimeout,
+              concurrency:.concurrency,
+              serviceAccountId:.serviceAccountId,
+              imageSpec: (
+                {imageUrl:$image,
+                 environment:((.image.environment // {}) + {
+                   DEPLOY_TARGET:"yandex-neon-cutover-preview",
+                   ENABLE_CUTOVER_PREVIEW:"true",
+                   ENABLE_CUTOVER_AUTH:"true",
+                   ENABLE_CUTOVER_LOGIN:"true",
+                   ENABLE_CUTOVER_TELEGRAM:"false",
+                   CUTOVER_TELEGRAM_BOT_USERNAME:"MurashevClubBot",
+                   CUTOVER_AUTH_ORIGIN:$origin,
+                   ENABLE_CUTOVER_PREDICTION_WRITES:"false",
+                   ENABLE_CUTOVER_ADMIN_WRITES:"false",
+                   ENABLE_CUTOVER_RESULT_WRITES:"false"
+                 })}
+                + (if .image.command!=null then {command:.image.command} else {} end)
+                + (if .image.args!=null then {args:.image.args} else {} end)
+                + (if .image.workingDir!=null then {workingDir:.image.workingDir} else {} end)
+              ),
+              secrets: (
+                (.secrets // []) as $existing
+                | ([["CUTOVER_AUTH_DATABASE_URL",$aid,$avid],
+                    ["CUTOVER_PREVIEW_DATABASE_URL",$aid,$avid],
+                    ["CUTOVER_AUTH_ALLOWED_HOST",$aid,$avid],
+                    ["CUTOVER_PREVIEW_ALLOWED_HOST",$aid,$avid],
+                    ["CUTOVER_RATE_PEPPER",$aid,$avid],
+                    ["CUTOVER_PREVIEW_CHECK_TOKEN",$aid,$avid],
+                    ["CUTOVER_TELEGRAM_BOT_TOKEN",$sid,$vid]] |
+                   reduce .[] as $item ($existing;
+                     if any(.[]; .environmentVariable==$item[0]) then
+                       map(if .environmentVariable==$item[0] then . + {versionId:$item[2]} else . end)
+                     else . + [{id:$item[1],versionId:$item[2],key:$item[0],environmentVariable:$item[0]}] end
+                   )
+                )
+              )
+            }
+            + (if .connectivity!=null then {connectivity:.connectivity} else {} end)
+            + (if .provisionPolicy!=null then {provisionPolicy:.provisionPolicy} else {} end)
+            + (if .logOptions!=null then {logOptions:.logOptions} else {} end)
+            + (if .scalingPolicy!=null then {scalingPolicy:.scalingPolicy} else {} end)
+            + (if .runtime!=null then {runtime:.runtime} else {} end)
+          ' /tmp/preview-current.json > /tmp/preview-deploy.json
+          jq -e --arg id "$CONTAINER_ID" --arg image "$IMAGE_BY_DIGEST" --arg sid "$TELEGRAM_LOCKBOX_ID" --arg vid "$TELEGRAM_LOCKBOX_VERSION" \
+             --arg aid "$PREVIEW_LOCKBOX_ID" --arg avid "$PREVIEW_LOCKBOX_VERSION" '
+            .containerId==$id and .imageSpec.imageUrl==$image
+            and .imageSpec.environment.ENABLE_CUTOVER_TELEGRAM=="false"
+            and ([.secrets[] | select(.environmentVariable=="CUTOVER_TELEGRAM_BOT_TOKEN" and .id==$sid and .versionId==$vid and .key=="CUTOVER_TELEGRAM_BOT_TOKEN")] | length==1)
+            and ([.secrets[] | select(.environmentVariable=="CUTOVER_AUTH_DATABASE_URL" and .id==$aid and .versionId==$avid and .key=="CUTOVER_AUTH_DATABASE_URL")] | length==1)
+            and ([.secrets[] | select(.environmentVariable=="CUTOVER_AUTH_ALLOWED_HOST" and .id==$aid and .versionId==$avid and .key=="CUTOVER_AUTH_ALLOWED_HOST")] | length==1)
+            and ([.secrets[] | .environmentVariable] | length == (unique | length))
+          ' /tmp/preview-deploy.json >/dev/null || { echo "Final preview request guard failed"; exit 1; }
+          # Set outputs, not the secret-bearing revision JSON.
+          echo "previous_revision=$active" >> "$GITHUB_OUTPUT"
+          echo "PREVIEW_OLD_REVISION=$active" >> "$GITHUB_ENV"
+          echo "Reviewed preview revision $active; existing secret bindings preserved."
+          # Yandex API revisions:deploy is the ONLY cloud mutation in this workflow.
+          code="$(curl -sS -o /tmp/preview-operation.json -w '%{http_code}' --max-time 40 \
+             -X POST "$API_URL/revisions:deploy" -H "$header" -H 'Content-Type: application/json' --data-binary @/tmp/preview-deploy.json)"
+          if [[ "$code" != 200 ]]; then echo "Preview deployment request failed: HTTP $code; body hidden"; rm -f /tmp/preview-operation.json; exit 1; fi
+          op="$(jq -er '.id' /tmp/preview-operation.json)"
+          test -n "$op"
+          echo "PREVIEW_OPERATION_ID=$op" >> "$GITHUB_ENV"
+          echo "Preview deployment operation submitted: $op (old revision: $active)"
+          rm -f /tmp/preview-operation.json
+      - name: Verify deployment operation and new preview revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f /tmp/preview-operation-status.json /tmp/preview-final-revisions.json /tmp/preview-final.json' EXIT
+          header="Authorization: Bearer $YC_IAM_TOKEN"
+          done_state=false
+          for n in $(seq 1 36); do
+            code="$(curl -sS -o /tmp/preview-operation-status.json -w '%{http_code}' --max-time 12 \
+              -H "$header" "https://operation.api.cloud.yandex.net/operations/$PREVIEW_OPERATION_ID")"
+            if [[ "$code" != 200 ]]; then echo "Operation status unavailable: HTTP $code"; exit 1; fi
+            if jq -e '.done==true' /tmp/preview-operation-status.json >/dev/null; then done_state=true; break; fi
+            sleep 5
+          done
+          test "$done_state" = true || { echo "Operation not completed; inspect Yandex console"; exit 1; }
+          jq -e '(.error // null)==null' /tmp/preview-operation-status.json >/dev/null || { echo "Yandex revision deployment failed (details hidden)"; exit 1; }
+          code="$(curl -sS -o /tmp/preview-final-revisions.json -w '%{http_code}' --max-time 15 -H "$header" "$API_URL/revisions?containerId=$CONTAINER_ID&pageSize=100")"
+          test "$code" = 200 || exit 1
+          new_id="$(jq -er --arg id "$CONTAINER_ID" '[.revisions[]? | select(.containerId==$id and .status=="ACTIVE")] | if length==1 then .[0].id else empty end' /tmp/preview-final-revisions.json)"
+          test "$new_id" != "$PREVIEW_OLD_REVISION" || { echo "Old revision still active: no rollout confirmed"; exit 1; }
+          code="$(curl -sS -o /tmp/preview-final.json -w '%{http_code}' --max-time 15 -H "$header" "$API_URL/revisions/$new_id")"
+          test "$code" = 200 || exit 1
+          jq -e --arg image "$IMAGE_BY_DIGEST" '
+            .status=="ACTIVE" and .image.imageUrl==$image
+            and .image.environment.ENABLE_CUTOVER_TELEGRAM=="false"
+          ' /tmp/preview-final.json >/dev/null || { echo "New revision image/status mismatch"; exit 1; }
+          echo "SUCCESS: isolated preview revision $new_id active."
+          echo "Old revision for rollback: $PREVIEW_OLD_REVISION"
+          echo "Telegram OFF. No production deploy, cron or webhook."
+      - name: Always purge cloud tokens
+        if: always()
+        shell: bash
+        run: |
+          rm -f /tmp/y-iam.json /tmp/preview-container.json /tmp/preview-folder-containers.json /tmp/preview-revisions.json \
+            /tmp/preview-current.json /tmp/preview-deploy.json /tmp/preview-lockbox-metadata.json /tmp/preview-lockbox-versions.json /tmp/preview-operation.json \
+            /tmp/preview-operation-status.json /tmp/preview-final-revisions.json /tmp/preview-final.json

@@ -58,10 +58,17 @@ export async function POST(req: NextRequest) {
           AND m.status = 'scheduled'
           AND ( ${process.env.CUTOVER_SHOW_TEST_MATCHES === "true"}::boolean OR NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id) )
       )
-      RETURNING id
+      RETURNING id::text AS prediction_id, match_id::text AS match_id, home_pred, away_pred, updated_at
     `;
     if (saved.length === 0) return NextResponse.json({ ok: false, error: "match_closed_or_missing" }, { status: 409, headers: CUTOVER_HEADERS });
-    return NextResponse.json({ ok: true, saved: true }, { headers: CUTOVER_HEADERS });
+    const row = saved[0];
+    // A save receipt must contain the row actually returned by PostgreSQL.
+    if (!row || Number(row.home_pred) !== home || Number(row.away_pred) !== away || String(row.match_id) !== matchId)
+      return NextResponse.json({ ok: false, error: "save_not_verified" }, { status: 503, headers: CUTOVER_HEADERS });
+    return NextResponse.json({ ok: true, saved: true, receipt: {
+      prediction_id: row.prediction_id, match_id: row.match_id,
+      home_pred: row.home_pred, away_pred: row.away_pred, saved_at: row.updated_at
+    } }, { headers: CUTOVER_HEADERS });
   } catch {
     return NextResponse.json({ ok: false, error: "write_unavailable" }, { status: 503, headers: CUTOVER_HEADERS });
   }
