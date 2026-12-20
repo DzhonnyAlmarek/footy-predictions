@@ -116,16 +116,20 @@ export async function POST(req: NextRequest) {
       // This statement is atomic: writing a prediction requires an audit entry.
       // If the audit prerequisite is absent or a deadline has passed, fail closed.
       const recorded = await sql`
-        WITH eligible AS (
+        WITH locked_match AS MATERIALIZED (
+          SELECT id, stage_id, status, deadline_at, kickoff_at
+          FROM footy_cutover.matches WHERE id=${matchId}::bigint FOR SHARE
+        ),
+        eligible AS (
           SELECT m.id AS match_id, p.id AS participant_id,
                  old.id AS previous_id,
                  old.home_pred AS previous_home_pred, old.away_pred AS previous_away_pred
-          FROM footy_cutover.matches m
+          FROM locked_match m
           JOIN footy_cutover.stages s ON s.id=m.stage_id AND s.is_current=true AND s.status='published'
           JOIN footy_cutover.profiles p ON p.username=${username} AND p.role <> 'admin'
           LEFT JOIN footy_cutover.predictions old ON old.match_id=m.id AND old.user_id=p.id
-          WHERE m.id=${matchId}::bigint AND m.status='scheduled'
-            AND m.deadline_at > now() AND m.kickoff_at > now()
+          WHERE m.status='scheduled'
+            AND m.deadline_at > clock_timestamp() AND m.kickoff_at > clock_timestamp()
             AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
             AND NOT EXISTS (SELECT 1 FROM footy_cutover.points_ledger l WHERE l.match_id=m.id)
         ),
@@ -139,7 +143,7 @@ export async function POST(req: NextRequest) {
             SELECT 1 FROM footy_cutover.matches m
             JOIN footy_cutover.stages s ON s.id=m.stage_id AND s.is_current=true AND s.status='published'
             WHERE m.id=EXCLUDED.match_id AND m.status='scheduled'
-              AND m.deadline_at>now() AND m.kickoff_at>now()
+              AND m.deadline_at > clock_timestamp() AND m.kickoff_at > clock_timestamp()
               AND NOT EXISTS (SELECT 1 FROM footy_cutover.points_ledger l WHERE l.match_id=m.id)
           )
           RETURNING id, match_id, user_id, home_pred, away_pred

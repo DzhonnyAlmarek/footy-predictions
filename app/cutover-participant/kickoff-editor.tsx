@@ -24,7 +24,7 @@ const reasons: Record<string,string> = {
   invalid_schedule: "Проверьте дату и время по Москве.",
   before_deadline: "Начало не может быть раньше открытого дедлайна. Срок приёма прогнозов не изменён.",
   scored_future: "Матч с результатом или начислениями нельзя перенести в будущее.",
-  confirm_history: "Срок уже истёк. Подтвердите историческую корректировку.",
+  confirm_history: "Подтвердите историческую корректировку.",
   cannot_assign: "Нельзя назначить время. Проверьте статус матча и выберите будущую дату.",
   missing: "Матч не найден или недоступен для корректировки.",
   unchanged: "Указано прежнее время. Изменений нет.",
@@ -41,6 +41,7 @@ export default function KickoffEditor({ match: m, busy, setBusy, onSaved }: Prop
   const cutoff = m.deadline_at ?? m.kickoff_at;
   const label = m.home_team + " — " + m.away_team;
   const newTime = new Date((draft?.value ?? "") + ":00+03:00");
+  const closesNow = cutoff && Date.parse(cutoff) > Date.now() && newTime.getTime() <= Date.now();
   const history = !initial && (requireHistory || m.status === "finished" ||
     Date.parse(m.kickoff_at!) <= Date.now() || Date.parse(cutoff!) <= Date.now() ||
     newTime.getTime() <= Date.now());
@@ -73,7 +74,8 @@ export default function KickoffEditor({ match: m, busy, setBusy, onSaved }: Prop
       }
       setDraft(null);
       const text = "Сохранено. Начало " + moscow(result.kickoff_at) + " МСК. " +
-        (initial ? "Дедлайн установлен" : "Дедлайн без изменений") + " — " + moscow(result.deadline_at) + " МСК.";
+        "Дедлайн — " + moscow(result.deadline_at) + " МСК." +
+        (result.review_count > 0 ? " Проверьте прогнозы, поданные или изменённые с начала матча. Количество — " + result.review_count + "." : "");
       setNotice({error:false,text});
       try { await onSaved(result); }
       catch { fail(text + " Не удалось обновить календарь. Перезагрузите страницу."); }
@@ -87,13 +89,15 @@ export default function KickoffEditor({ match: m, busy, setBusy, onSaved }: Prop
         value={draft.value} disabled={busy} required onChange={e=>{
           setDraft({...draft,value:e.target.value}); setConfirm(false); setNotice(null);
         }}/></label>
-      <small>{cutoff ? "Дедлайн сохранится: "+moscow(cutoff)+" МСК." :
+      <small>{closesNow ? "Приём прогнозов закроется сразу. Новый дедлайн — "+moscow(newTime.toISOString())+" МСК." :
+        cutoff ? "Дедлайн сохранится: "+moscow(cutoff)+" МСК." :
         "Первое назначение времени также установит дедлайн."}</small>
       {history && <label>
-        <input type="checkbox" checked={confirm} disabled={busy}
+        <input type="checkbox" style={{width:16,height:16,minWidth:16,minHeight:16,padding:0,verticalAlign:"middle"}} checked={confirm} disabled={busy}
           onChange={e=>setConfirm(e.target.checked)}/> Подтверждаю историческую корректировку матча «{label}».
         Прогнозы, результат и очки сохранятся. Приём не откроется повторно.
-        {cutoff && newTime.getTime() < Date.parse(cutoff) &&
+        Возможные опоздания отмечаются в журнале для ручной проверки.
+        {cutoff && Date.parse(cutoff) <= Date.now() && newTime.getTime() < Date.parse(cutoff) &&
           " Исторический дедлайн останется позже исправленного начала."}
       </label>}
       <div style={{display:"flex",gap:8}}>

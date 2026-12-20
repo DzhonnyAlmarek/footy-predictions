@@ -40,12 +40,15 @@ export async function POST(req: NextRequest) {
     // Requires scripts/cutover-enable-prediction-writes.sql on the isolated branch.
     // Both insert and conflict update enforce the server-side deadline.
     const saved = await sql`
+      WITH locked_match AS MATERIALIZED (
+        SELECT id, stage_id, status, deadline_at, kickoff_at
+        FROM footy_cutover.matches WHERE id=${matchId}::bigint FOR SHARE
+      )
       INSERT INTO footy_cutover.predictions (match_id, user_id, home_pred, away_pred)
       SELECT m.id, ${userId}::uuid, ${home}, ${away}
-      FROM footy_cutover.matches m
+      FROM locked_match m
       JOIN footy_cutover.stages active_stage ON active_stage.id=m.stage_id AND active_stage.is_current=true AND active_stage.status='published'
-      WHERE m.id = ${matchId}::bigint
-        AND COALESCE(m.deadline_at, m.kickoff_at) > now()
+      WHERE COALESCE(m.deadline_at, m.kickoff_at) > clock_timestamp()
         AND m.status = 'scheduled'
         AND ( ${process.env.CUTOVER_SHOW_TEST_MATCHES === "true"}::boolean OR NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id) )
       ON CONFLICT (match_id, user_id) DO UPDATE
@@ -54,7 +57,7 @@ export async function POST(req: NextRequest) {
         SELECT 1 FROM footy_cutover.matches m
         JOIN footy_cutover.stages active_stage ON active_stage.id=m.stage_id AND active_stage.is_current=true AND active_stage.status='published'
         WHERE m.id = EXCLUDED.match_id
-          AND COALESCE(m.deadline_at, m.kickoff_at) > now()
+          AND COALESCE(m.deadline_at, m.kickoff_at) > clock_timestamp()
           AND m.status = 'scheduled'
           AND ( ${process.env.CUTOVER_SHOW_TEST_MATCHES === "true"}::boolean OR NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id) )
       )

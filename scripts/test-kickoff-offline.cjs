@@ -58,7 +58,7 @@ async function run(){
    stage_id bigint DEFAULT 3,home_score int,away_score int,
    home_penalty_goals int NOT NULL DEFAULT 0,away_penalty_goals int NOT NULL DEFAULT 0);
  CREATE TABLE cutover_auth.test_matches(match_id bigint);
- CREATE TABLE footy_cutover.predictions(match_id bigint,value text);
+ CREATE TABLE footy_cutover.predictions(match_id bigint,value text,id bigserial,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
  CREATE TABLE footy_cutover.points_ledger(match_id bigint,points int);
  CREATE TABLE footy_cutover.match_scores(match_id bigint,value int);
  CREATE TABLE cutover_auth.telegram_group_reminder_outbox(match_id bigint,state text);
@@ -81,6 +81,7 @@ async function run(){
  `);
  // Load only into this temporary in-memory test database.
  await db.exec(read('scripts/sql/admin-correct-kickoff.sql'));
+ await db.exec(read('scripts/sql/admin-correct-kickoff-history.sql'));
  const before=await related();
  const past=await row(1);
  const change=input(1,past.kickoff_version,'2020-04-30T21:15');
@@ -145,12 +146,30 @@ async function run(){
  assert.match(root.findByProps({role:'status'}).children.join(''),/Сохранено/);
  assert.equal(new Date(saved.kickoff_at).toISOString(),'2020-06-01T21:15:00.000Z');
  assert.deepEqual((await row(7)).deadline_at,fixture.deadline_at);
+ const openFixture=await row(2);
+ const scheduled={...match,id:'2',kickoff_version:openFixture.kickoff_version,
+   kickoff_at:openFixture.kickoff_at.toISOString(),deadline_at:openFixture.deadline_at.toISOString()};
+ act(()=>view.update(React.createElement(Editor,{match:scheduled,busy:false,setBusy:()=>{},onSaved:async r=>{saved=r;}})));
+ act(()=>root.findByType('button').props.onClick());
+ act(()=>root.findByProps({type:'datetime-local'}).props.onChange({target:{value:'2020-12-19T17:00'}}));
+ assert.match(root.findByType('small').children.join(''),/закроется сразу/);
+ assert.equal(root.findByProps({type:'checkbox'}).props.style.height,16);
+ assert.equal(root.findByProps({type:'submit'}).props.disabled,true);
+ act(check);
+ await act(save);
+ assert.equal(saved.review_count,1);
+ assert.match(root.findByProps({role:'status'}).children.join(''),/Проверьте прогнозы/);
+ const corrected=await row(2);
+ assert.equal(corrected.deadline_at.toISOString(),'2020-12-19T14:00:00.000Z');
+ assert.equal((await submit(input(2,corrected.kickoff_version,'2090-05-03T10:00'))).ok,true);
+ assert.deepEqual((await row(2)).deadline_at,corrected.deadline_at);
+ console.log('PASS openFixture to historical, review warning and no reopening');
  const version=(await row(7)).kickoff_version;
  await db.exec('ALTER TABLE cutover_auth.kickoff_audit ADD CONSTRAINT force_failure CHECK(false) NOT VALID');
  assert.equal((await submit(input(7,version,'2020-06-01T22:15'))).error,'constraint_conflict');
  assert.equal((await row(7)).kickoff_version,version);
  assert.deepEqual(await related(),before);
- assert.equal((await one('SELECT count(*)::int AS n FROM cutover_auth.kickoff_audit')).n,6);
+ assert.equal((await one('SELECT count(*)::int AS n FROM cutover_auth.kickoff_audit')).n,8);
  console.log('PASS React confirmation, inline denial and success, Moscow midnight, rollback on audit failure');
 }
 run().catch(e=>{console.error(e.message,e.stack?.split('\n').slice(1,4));process.exitCode=1;}).finally(()=>db.close());
