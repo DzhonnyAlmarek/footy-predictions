@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import "./cutover.css";
 import PointsPopover from "@/app/_components/points-popover";
 import AnalyticsInsights from "./analytics-insights";
+import KickoffEditor from "./kickoff-editor";
 import AdminTourControl from "./admin-tour-control";
 import PredictionControl from "./prediction-control";
 import TelegramAdminSettings from "./telegram-admin-settings";
@@ -72,7 +73,7 @@ export default function CutoverParticipantPage() {
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionUsername, setSessionUsername] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
-  const [adminData, setAdminData] = useState<{ teams: { id: string; name: string }[]; tournaments: { id: string; name: string }[]; stages: { id: string; name: string; status: string; is_current: boolean; matches_required: number; match_count: number; finished_count: number }[]; tours: { id: string; name: string; stage_id: string }[]; matches: { id: string; tour_id: string | null; status: string; home_score: number | null; away_score: number | null; home_penalty_goals: number | null; away_penalty_goals: number | null; kickoff_at: string | null; deadline_at: string | null; pending_kickoff_date?: string | null; home_team: string; away_team: string; competition_label?: string | null; home_team_id: string; away_team_id: string; admin_created: boolean; result_eligible: boolean }[]; delegated_predictions: {match_id:string;username:string}[]; prediction_writes_enabled:boolean } | null>(null);
+  const [adminData, setAdminData] = useState<{ teams: { id: string; name: string }[]; tournaments: { id: string; name: string }[]; stages: { id: string; name: string; status: string; is_current: boolean; matches_required: number; match_count: number; finished_count: number }[]; tours: { id: string; name: string; stage_id: string }[]; matches: { id: string; kickoff_version: string; tour_id: string | null; status: string; home_score: number | null; away_score: number | null; home_penalty_goals: number | null; away_penalty_goals: number | null; kickoff_at: string | null; deadline_at: string | null; pending_kickoff_date?: string | null; home_team: string; away_team: string; competition_label?: string | null; home_team_id: string; away_team_id: string; admin_created: boolean; result_eligible: boolean }[]; delegated_predictions: {match_id:string;username:string}[]; prediction_writes_enabled:boolean } | null>(null);
   const [adminStageChoice, setAdminStageChoice] = useState("current");
   const [adminTourChoice, setAdminTourChoice] = useState("current");
   const [adminAction, setAdminAction] = useState("");
@@ -213,7 +214,6 @@ export default function CutoverParticipantPage() {
   const [adminWritesEnabled, setAdminWritesEnabled] = useState(false);
   const [resultWritesEnabled, setResultWritesEnabled] = useState(false);
   const [resultDrafts, setResultDrafts] = useState<Record<string, { home_score: string; away_score: string; home_penalty_goals: string; away_penalty_goals: string }>>({});
-  const [rescheduleForm, setRescheduleForm] = useState({ match_id: "", kickoff_at: "" });
   const [teamsEditForm, setTeamsEditForm] = useState({ match_id: "", home_team_id: "", away_team_id: "" });
   const [predictionView,setPredictionView] = useState<"missing"|"upcoming"|"tours">("missing");
   const [drafts, setDrafts] = useState<Record<string, { home: string; away: string }>>({});
@@ -661,34 +661,37 @@ export default function CutoverParticipantPage() {
     } catch { setMessage("Ошибка при изменении команд."); }
     finally { setBusy(false); }
   }
-  function moscowInput(iso: string) {
-    const parts = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(iso));
-    const val = (key:string) => parts.find(p=>p.type===key)?.value ?? "00";
-    return `${val("year")}-${val("month")}-${val("day")}T${val("hour")}:${val("minute")}`;
-  }
-  async function rescheduleMatch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!rescheduleForm.match_id || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(rescheduleForm.kickoff_at)) {
-      setMessage("Укажи дату и время начала матча по Москве.");
-      return;
+  async function kickoffSaved(saved: {match_id:string; kickoff_at:string; deadline_at:string; version:string}) {
+    const id = saved.match_id;
+    const updateTime = (p:Prediction) => p.match_id === id ? {...p,kickoff_at:saved.kickoff_at,
+      pending_kickoff_date:null,predictions_open:p.predictions_open && Date.parse(saved.deadline_at)>Date.now()} : p;
+    setPredictions(prev=>prev.map(updateTime));
+    setSchedule(prev=>prev.map(updateTime));
+    setAdminData(prev=>prev && {...prev,matches:prev.matches.map(m=>m.id !== id ? m : {
+      ...m,kickoff_at:saved.kickoff_at,deadline_at:saved.deadline_at,pending_kickoff_date:null,
+      kickoff_version:saved.version,result_eligible:false
+    })});
+    // Wait for the authoritative result eligibility, without resetting the selected archive.
+    const query = adminStageChoice === "current" ? "" : "?stage_id="+encodeURIComponent(adminStageChoice);
+    const response = await fetch("/api/cutover/admin"+query,{cache:"no-store"});
+    if (!response.ok) throw new Error("refresh");
+    const payload = await response.json();
+    const row = payload.matches.find((m:{id:string})=>m.id===id);
+    if (!row) throw new Error("missing");
+    setAdminData(prev=>prev && {...prev,matches:prev.matches.map(m=>
+      m.id===id && m.kickoff_version===saved.version ? row : m)});
+    if (row.kickoff_version!==saved.version) throw new Error("changed");
+    // The participant endpoints own archive ordering, limits and prediction access.
+    if (adminStageChoice==="current" || adminData?.stages.some(s=>s.id===adminStageChoice && s.is_current)) {
+      const [calendar, mine] = await Promise.all(["schedule","my-predictions"].map(async path=>{
+        const response = await fetch("/api/cutover/"+path,{cache:"no-store"});
+        if (!response.ok) throw new Error("refresh");
+        return response.json();
+      }));
+      if (!Array.isArray(calendar.matches) || !Array.isArray(mine.predictions)) throw new Error("refresh");
+      setSchedule(calendar.matches);
+      setPredictions(mine.predictions);
     }
-    const kickoff = new Date(rescheduleForm.kickoff_at + ":00+03:00");
-    if (!Number.isFinite(kickoff.getTime()) || kickoff.getTime() <= Date.now()) {
-      setMessage("Начало матча должно быть в будущем (московское время)."); return;
-    }
-    setBusy(true);
-    try {
-      const response = await fetch("/api/cutover/admin", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reschedule_match", match_id: rescheduleForm.match_id,
-          kickoff_at: kickoff.toISOString(), deadline_at: kickoff.toISOString() })
-      });
-      if (!response.ok) { setMessage("Изменение отклонено: матч уже начался, закрыт или на него есть прогнозы."); return; }
-      setRescheduleForm({ match_id: "", kickoff_at: "" });
-      await load();
-      setMessage("Дата и время матча обновлены (МСК). Срок подачи прогнозов изменён вместе с началом матча.");
-    } catch { setMessage("Не удалось обновить календарь."); }
-    finally { setBusy(false); }
   }
   async function finishMatch(matchId: string) {
     const draft = resultDrafts[matchId];
@@ -850,13 +853,13 @@ export default function CutoverParticipantPage() {
           table={currentTable}
         />
         <h2>Календарь матчей</h2>
-        <p style={{margin:"0 0 10px",opacity:.75}}>Показываются матчи выбранного этапа. Все даты и время — московские. Для туров 18–21 весны 2027 года время 12:00 МСК предварительное и одновременно используется системой как дедлайн прогнозов. После утверждения расписания необходимо изменить время каждого матча.</p>
+        <p style={{margin:"0 0 10px",opacity:.75}}>Показываются матчи выбранного этапа. Все даты и время — московские. Для туров 18–21 весны 2027 года время 12:00 МСК предварительное и одновременно используется системой как дедлайн прогнозов. Корректировка начала не меняет срок приёма прогнозов. Для сыгранных матчей потребуется подтверждение.</p>
         <div style={{display:"flex",flexWrap:"wrap",gap:12,alignItems:"end",marginBottom:12}}>
-          <label>Этап <select value={adminStageChoice} onChange={e=>{setAdminStageChoice(e.target.value);setAdminTourChoice("current");setDelegatedForm(prev=>({...prev,match_id:"",home_pred:"",away_pred:""}));}}>
+          <label>Этап <select disabled={busy} value={adminStageChoice} onChange={e=>{setAdminStageChoice(e.target.value);setAdminTourChoice("current");setDelegatedForm(prev=>({...prev,match_id:"",home_pred:"",away_pred:""}));}}>
             <option value="current">Текущий — {adminData.stages.find(s=>s.is_current)?.name ?? "не определён"}</option>
             {adminData.stages.filter(stage=>!stage.is_current).map(stage=><option key={stage.id} value={stage.id}>{stage.name}</option>)}
           </select></label>
-          <label>Тур <select value={adminTourChoice} onChange={e=>setAdminTourChoice(e.target.value)}>
+          <label>Тур <select disabled={busy} value={adminTourChoice} onChange={e=>setAdminTourChoice(e.target.value)}>
             <option value="current">Все туры этапа</option>
             {adminData.tours.filter(t=>t.stage_id===(adminStageChoice==="current"?adminData.stages.find(s=>s.is_current)?.id:adminStageChoice)).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
           </select></label>
@@ -899,16 +902,9 @@ export default function CutoverParticipantPage() {
                     <strong>{m.home_team} — {m.away_team}</strong><CompetitionBadge label={m.competition_label} />
                     <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginTop:4}}>
                       <small>{m.kickoff_at ? new Date(m.kickoff_at).toLocaleString("ru-RU", {timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) + " МСК" : pendingKickoffLabel(m.pending_kickoff_date)}{isProvisionalSpringKickoff(m.id, m.kickoff_at) && <strong style={{marginLeft:6}}>· Предварительно (время техническое)</strong>}</small>
-                      {m.status==="scheduled" && adminWritesEnabled && (m.pending_kickoff_date || matchTime(m.deadline_at)>Date.now()) &&
-                        (rescheduleForm.match_id===m.id
-                          ? <form onSubmit={rescheduleMatch} style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
-                              <input aria-label={`Новое время: ${m.home_team} — ${m.away_team}`} type="datetime-local" required value={rescheduleForm.kickoff_at}
-                                onChange={e=>setRescheduleForm(prev=>({...prev,kickoff_at:e.target.value}))}/>
-                              <small>МСК</small>
-                              <button type="submit" disabled={busy}>Сохранить</button>
-                              <button type="button" onClick={()=>setRescheduleForm({match_id:"",kickoff_at:""})}>Отмена</button>
-                            </form>
-                          : <button type="button" style={{background:"transparent",border:0,padding:0,fontSize:12,textDecoration:"underline",opacity:.7,cursor:"pointer"}} disabled={busy} onClick={()=>setRescheduleForm({match_id:m.id,kickoff_at:m.kickoff_at ? moscowInput(m.kickoff_at) : ""})}>✎ Изменить время</button>)}
+                      {adminWritesEnabled && (m.status==="scheduled" || m.status==="finished") &&
+                        (m.kickoff_at || (m.status==="scheduled" && m.pending_kickoff_date)) &&
+                        <KickoffEditor match={m} busy={busy} setBusy={setBusy} onSaved={kickoffSaved}/>}
                     </div>
                   </td>
                   <td>{m.status === "finished"

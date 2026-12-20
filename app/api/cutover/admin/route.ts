@@ -30,12 +30,12 @@ export async function GET(req: NextRequest) {
           AND NOT EXISTS(SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)) AS finished_count
         FROM footy_cutover.stages s ORDER BY s.id DESC`,
       sql`SELECT id::text, stage_id::text, name, tour_no FROM footy_cutover.tours ORDER BY id DESC`,
-      sql`SELECT m.id::text, m.tour_id::text, m.kickoff_at, m.deadline_at, to_jsonb(m)->>'pending_kickoff_date' AS pending_kickoff_date, m.status, m.home_score, m.away_score, m.home_penalty_goals, m.away_penalty_goals,
+      sql`SELECT m.id::text, m.xmin::text AS kickoff_version, m.tour_id::text, m.kickoff_at, m.deadline_at, to_jsonb(m)->>'pending_kickoff_date' AS pending_kickoff_date, m.status, m.home_score, m.away_score, m.home_penalty_goals, m.away_penalty_goals,
         m.home_team_id::text, m.away_team_id::text,
         h.name AS home_team, a.name AS away_team,
         COALESCE(CASE t.slug WHEN 'rpl' THEN 'РПЛ' WHEN 'ucl' THEN 'ЛЧ' WHEN 'russian-cup' THEN 'КР' WHEN 'epl' THEN 'АПЛ' WHEN 'serie-a' THEN 'Серия А' WHEN 'bundesliga' THEN 'Бундеслига' WHEN 'la-liga' THEN 'Ла Лига' ELSE t.name END, CASE WHEN m.stage_id=15 AND m.id BETWEEN 434 AND 457 THEN 'РПЛ' END) AS competition_label,
         (cm.match_id IS NOT NULL) AS admin_created,
-        (m.status='scheduled' AND m.kickoff_at<=now() AND m.deadline_at<=now()
+        (m.status='scheduled' AND m.kickoff_at<=now() AND COALESCE(m.deadline_at,m.kickoff_at)<=now()
           AND NOT EXISTS (SELECT 1 FROM footy_cutover.points_ledger l WHERE l.match_id=m.id)
           AND (cm.match_id IS NOT NULL OR EXISTS (
             SELECT 1 FROM cutover_auth.result_write_allowlist a WHERE a.match_id=m.id
@@ -202,7 +202,7 @@ export async function POST(req: NextRequest) {
       const eligible = await sql`
         SELECT m.id FROM footy_cutover.matches m
         WHERE m.id=${id}::bigint AND m.status='scheduled'
-          AND m.deadline_at <= now()
+          AND m.kickoff_at <= now() AND COALESCE(m.deadline_at,m.kickoff_at) <= now()
           AND NOT EXISTS (
             SELECT 1 FROM footy_cutover.points_ledger l WHERE l.match_id=m.id
           )
@@ -258,48 +258,28 @@ export async function POST(req: NextRequest) {
       return rows.length ? reply({ ok: true, match_id: rows[0].id })
         : reply({ ok: false, error: "match_locked_or_not_found" }, 409);
     }
-    if (body?.action === "reschedule_match") {
-      // Only untouched scheduled fixtures (including imported) may be rescheduled.
-      // Historical matches and matches whose deadline has passed remain immutable.
-      const matchId = String(body.match_id ?? "");
-      const kickoff = typeof body.kickoff_at === "string" ? body.kickoff_at : "";
-      const deadline = typeof body.deadline_at === "string" ? body.deadline_at : "";
-      const validDate = (s: string) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(s) && Number.isFinite(Date.parse(s));
-      if (!/^[1-9][0-9]{0,17}$/.test(matchId) || !validDate(kickoff) ||
-          !validDate(deadline) || Date.parse(deadline) <= Date.now() ||
-          Date.parse(deadline) > Date.parse(kickoff))
+    if (body?.action === "correct_kickoff" || body?.action === "assign_kickoff") {
+      const { match_id: id, kickoff_at: start, version, confirm_history: confirmed } = body;
+      if (typeof id !== "string" || !/^[1-9][0-9]{0,17}$/.test(id) ||
+          typeof version !== "string" || !/^[0-9]{1,10}$/.test(version) ||
+          typeof confirmed !== "boolean" || "deadline_at" in body ||
+          typeof start !== "string" || !/^[1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:00\.000Z$/.test(start) ||
+          !Number.isFinite(Date.parse(start)) || new Date(start).toISOString() !== start)
         return reply({ ok: false, error: "invalid_schedule" }, 400);
-      const [match] = await sql`
-        SELECT to_jsonb(m)->>'pending_kickoff_date' AS pending_date
-        FROM footy_cutover.matches m WHERE m.id=${matchId}::bigint
-      `;
-      const rows = match?.pending_date ? await sql`
-        UPDATE footy_cutover.matches m
-        SET kickoff_at=${kickoff}::timestamptz, deadline_at=${deadline}::timestamptz, pending_kickoff_date=NULL
-        WHERE m.id=${matchId}::bigint AND m.status='scheduled'
-          AND m.kickoff_at IS NULL AND m.deadline_at IS NULL AND m.pending_kickoff_date IS NOT NULL
-          AND m.home_score IS NULL AND m.away_score IS NULL
-          AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
-          AND ${deadline}::timestamptz > now()
-          AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id)
-          AND NOT EXISTS (SELECT 1 FROM footy_cutover.points_ledger l WHERE l.match_id=m.id)
-          AND NOT EXISTS (SELECT 1 FROM footy_cutover.match_scores s WHERE s.match_id=m.id)
-        RETURNING m.id::text
-      ` : await sql`
-        UPDATE footy_cutover.matches m
-        SET kickoff_at=${kickoff}::timestamptz, deadline_at=${deadline}::timestamptz
-        WHERE m.id=${matchId}::bigint AND m.status='scheduled'
-          AND m.deadline_at > now() AND m.kickoff_at > now()
-          AND NOT EXISTS (SELECT 1 FROM cutover_auth.test_matches tm WHERE tm.match_id=m.id)
-          AND ${deadline}::timestamptz > now()
-          AND ${deadline}::timestamptz <= ${kickoff}::timestamptz
-          AND NOT EXISTS (SELECT 1 FROM footy_cutover.predictions p WHERE p.match_id=m.id)
-          AND NOT EXISTS (SELECT 1 FROM footy_cutover.points_ledger l WHERE l.match_id=m.id)
-        RETURNING m.id::text
-      `;
-      return rows.length ? reply({ ok: true, match_id: rows[0].id })
-        : reply({ ok: false, error: "match_locked_or_not_found" }, 409);
+
+      const [row] = await sql`
+        SELECT cutover_auth.correct_kickoff(
+          ${id}::bigint, ${actor.userId}::uuid, ${version}::text, ${start}::timestamptz,
+          ${confirmed}::boolean, ${body.action === "assign_kickoff"}::boolean
+        ) AS outcome`;
+      const result = row?.outcome;
+      if (result?.ok === true) return reply(result);
+      if (!result?.error) return reply({ok:false,error:"write_unavailable"},503);
+      return reply({ok:false,error:result.error},result.error === "forbidden" ? 403 : 409);
     }
+    // Never let an outdated tab move the prediction deadline implicitly.
+    if (body?.action === "reschedule_match")
+      return reply({ok:false,error:"stale"},409);
     if (body?.action === "rename_stage") {
       const stageId = String(body.stage_id ?? "");
       const name = typeof body.name === "string" ? body.name.trim() : "";

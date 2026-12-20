@@ -57,7 +57,8 @@ export default function AdminTourControl({ currentStageId, currentStageName, sel
     const missing=users.filter(u=>!predictionUsers.has(u.id)).map(u=>u.username);
     const complete=match.status==="finished" && participants>0 && scoredUsers.size===participants;
     const incomplete=match.status==="finished" && !complete;
-    const due=match.status!=="finished" && match.deadline_at !== null && Date.parse(match.deadline_at)<=Date.now();
+    const due=match.status==="scheduled" && match.kickoff_at !== null &&
+      Date.parse(match.kickoff_at)<=Date.now() && Date.parse(match.deadline_at ?? match.kickoff_at)<=Date.now();
     return {match,predictionCount:predictionUsers.size,scoredCount:scoredUsers.size,missing,complete,incomplete,due};
   });
   const totalPredictions=diagnostics.reduce((sum,item)=>sum+item.predictionCount,0);
